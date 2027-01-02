@@ -97,6 +97,74 @@ class Tasks:
         self.ends = {}
         self.end_counts = {}
 
+    def dump_state(self):
+        return {
+            'calls': {k: list(v) for k, v in self.calls.items()},
+            'pending': list(self.pending),
+            'tasks': {tid: dict(ev) for tid, ev in self.tasks.items()},
+            'children': dict(self.children),
+            'childDone': sorted(self.child_done),
+            'childDoneSigs': dict(self.child_done_sigs),
+            'missing': self.missing,
+            'ends': dict(self.ends),
+            'endCounts': dict(self.end_counts),
+        }
+
+    @classmethod
+    def from_state(cls, data):
+        if not isinstance(data, dict) or set(data) != {
+                'calls', 'pending', 'tasks', 'children', 'childDone', 'childDoneSigs', 'missing', 'ends', 'endCounts'}:
+            return None
+        calls = data['calls']
+        if not isinstance(calls, dict) or not all(
+                isinstance(k, str) and isinstance(v, list) and len(v) == 3
+                and isinstance(v[0], str) and isinstance(v[1], str) and (v[2] is None or isinstance(v[2], str))
+                for k, v in calls.items()):
+            return None
+        pending = data['pending']
+        if not isinstance(pending, list) or not all(isinstance(x, str) for x in pending):
+            return None
+        raw_tasks = data['tasks']
+        if not isinstance(raw_tasks, dict) or not all(
+                isinstance(k, str) and isinstance(v, dict)
+                and isinstance(v.get('status'), str) and isinstance(v.get('stepKind'), str)
+                for k, v in raw_tasks.items()):
+            return None
+        children = data['children']
+        if not isinstance(children, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in children.items()):
+            return None
+        child_done = data['childDone']
+        if not isinstance(child_done, list) or not all(isinstance(x, str) for x in child_done):
+            return None
+        sigs = data['childDoneSigs']
+        if not isinstance(sigs, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) and _CHILD_DONE_HEX_RE.fullmatch(v)
+                for k, v in sigs.items()):
+            return None
+        ends = data['ends']
+        if not isinstance(ends, dict) or not all(
+                isinstance(k, str) and (v is None or isinstance(v, str)) for k, v in ends.items()):
+            return None
+        end_counts = data['endCounts']
+        if not isinstance(end_counts, dict) or not all(
+                isinstance(k, str) and type(v) is int and v >= 0 for k, v in end_counts.items()):
+            return None
+        if not isinstance(data['missing'], str):
+            return None
+        obj = cls()
+        obj.calls = {k: tuple(v) for k, v in calls.items()}
+        obj.pending = deque(pending)
+        obj.tasks = {tid: dict(ev) for tid, ev in raw_tasks.items()}
+        obj.steps = {ev['callId']: ev for ev in obj.tasks.values() if isinstance(ev.get('callId'), str)}
+        obj.children = dict(children)
+        obj.child_done = set(child_done)
+        obj.child_done_sigs = dict(sigs)
+        obj.missing = data['missing']
+        obj.ends = dict(ends)
+        obj.end_counts = dict(end_counts)
+        return obj
+
     def done_sigs(self):
         return list(self.child_done_sigs.values())
 
@@ -356,10 +424,14 @@ def read_jobs(db, session_id, msg_data_col=None):
     return tasks
 
 
-def background_counts(norm, sessions, foreman_roots, *, child_done_in=None, done_out=None):
+def background_counts(norm, sessions, foreman_roots, *, child_done_in=None, done_out=None,
+                      task_cache_in=None, task_cache_out=None):
     known_map = {} if child_done_in is None else _valid_child_done_map(child_done_in)
     if known_map is None:
         raise ValueError('invalid childDone option')
+    cache_in = {} if task_cache_in is None else _valid_task_cache_map(task_cache_in, _valid_task_seed_in)
+    if cache_in is None:
+        raise ValueError('invalid taskCache option')
     results = {}
     for sid, meta in sessions.items():
         source = norm._resolve_chat_source(meta)
@@ -381,29 +453,41 @@ def background_counts(norm, sessions, foreman_roots, *, child_done_in=None, done
                     check_header = None
                     if source == 'codex':
                         check_header = partial(norm._check_codex_session_meta, expected_sid=meta.get('agentSessionId'))
+                    meta_out = {} if task_cache_out is not None else None
                     tasks = read_tasks(path, roots, source, norm.TERM_CHAT_MAX_LINE_BYTES,
                                        norm.strip_oversized_image_data, header_check=check_header,
-                                       child_done_in=known_map.get(sid))
+                                       child_done_in=known_map.get(sid),
+                                       seed=cache_in.get(sid), meta_out=meta_out)
                     if done_out is not None and source == 'antigravity':
                         done_out[sid] = tasks.done_sigs()
                     if tasks.missing:
                         results[sid] = tasks.missing
                         continue
-                    if source == 'claude':
-                        count = meta['count'] - sum(
-                            (norm._iso_sec(tasks.tasks[tid]['ts']) or 0) <= meta['stamp'] < (norm._iso_sec(ts) or 0)
-                            for tid, ts in tasks.ends.items())
-                    else:
-                        count = len(tasks.running())
+                    if task_cache_out is not None and meta_out:
+                        task_cache_out[sid] = meta_out
+                    count = len(tasks.running())
             results[sid] = max(0, count)
         except (OSError, ValueError, sqlite3.Error) as exc:
             results[sid] = f'Could not read background tasks for {source}: {exc}'
     return results
 
 
+def remote_background_reply(norm, opts):
+    done_out = {}
+    cache_out = {}
+    counts = background_counts(
+        norm, opts['sessions'], opts['foremanRoots'],
+        child_done_in=opts.get('childDone'), done_out=done_out,
+        task_cache_in=opts.get('taskCache'), task_cache_out=cache_out,
+    )
+    return {'counts': counts, 'childDone': done_out, 'taskCache': cache_out}
+
+
 CHILD_DONE_SEP = '\n\x1d'
 _CHILD_DONE_HEX_RE = re.compile(r'^[0-9a-f]{16}$')
+_REMOTE_BG_CHECKS_MAX_BYTES = 32768
 _remote_child_done = {}
+_remote_task_cache = {}
 _cache = OrderedDict()
 _lock = threading.Lock()
 
@@ -423,6 +507,195 @@ def _valid_child_done_map(raw):
         if not isinstance(k, str) or not k or _valid_child_done_list(v) is None:
             return None
     return raw
+
+
+def _is_nonneg_int(value):
+    return type(value) is int and value >= 0
+
+
+def _valid_task_seed_in(raw):
+    if not isinstance(raw, dict) or set(raw) != {'path', 'dev', 'ino', 'size', 'mtimeNs', 'offset', 'state'}:
+        return None
+    if not (isinstance(raw['path'], str) and raw['path']
+            and _is_nonneg_int(raw['dev']) and _is_nonneg_int(raw['ino'])
+            and _is_nonneg_int(raw['size']) and type(raw['mtimeNs']) is int
+            and _is_nonneg_int(raw['offset']) and raw['offset'] <= raw['size']):
+        return None
+    if Tasks.from_state(raw['state']) is None:
+        return None
+    return raw
+
+
+def _valid_task_cache_out(raw):
+    if not isinstance(raw, dict):
+        return None
+    base = {'source', 'path', 'real', 'dev', 'ino', 'size', 'mtimeNs', 'offset', 'unchanged', 'hasPendingChild'}
+    keys = set(raw)
+    if keys != base and keys != (base | {'state'}):
+        return None
+    if not (raw['source'] in ('claude', 'codex', 'antigravity')
+            and isinstance(raw['path'], str) and raw['path']
+            and isinstance(raw['real'], str) and raw['real']
+            and _is_nonneg_int(raw['dev']) and _is_nonneg_int(raw['ino'])
+            and _is_nonneg_int(raw['size']) and type(raw['mtimeNs']) is int
+            and _is_nonneg_int(raw['offset']) and raw['offset'] <= raw['size']
+            and type(raw['unchanged']) is bool and type(raw['hasPendingChild']) is bool):
+        return None
+    if raw['unchanged']:
+        return raw if 'state' not in raw else None
+    if 'state' not in raw or Tasks.from_state(raw['state']) is None:
+        return None
+    return raw
+
+
+def _valid_task_cache_map(raw, validator):
+    if not isinstance(raw, dict):
+        return None
+    for k, v in raw.items():
+        if not isinstance(k, str) or not k or validator(v) is None:
+            return None
+    return raw
+
+
+def task_cache_key(source, meta):
+    return (
+        source,
+        meta.get('agentSessionId') or '',
+        meta.get('transcriptPath') or '',
+        meta.get('cwd') or '',
+        meta.get('foremanDir') or '',
+        meta.get('foremanCli') or '',
+    )
+
+
+def task_cache_for(target, meta_keys):
+    out = {}
+    with _lock:
+        for sid, mkey in meta_keys.items():
+            entry = _remote_task_cache.get(sid)
+            if not entry or entry['target'] != target or entry['metaKey'] != mkey:
+                continue
+            out[sid] = {
+                'path': entry['path'], 'dev': entry['dev'], 'ino': entry['ino'],
+                'size': entry['size'], 'mtimeNs': entry['mtimeNs'], 'offset': entry['offset'],
+                'state': entry['state'],
+            }
+    return out
+
+
+def eligible_task_cache_checks(background, target, source_fn):
+    """Return remote check entries when every session in background is eligible, else None."""
+    checks = []
+    size = 2
+    with _lock:
+        for sid, meta in background.items():
+            source = source_fn(meta)
+            entry = _remote_task_cache.get(sid)
+            if (source not in ('claude', 'codex', 'antigravity') or not entry
+                    or entry['target'] != target or entry['hasPendingChild']
+                    or entry['metaKey'] != task_cache_key(source, meta)):
+                return None
+            item = [sid, entry['source'], entry['path'], entry['dev'], entry['ino'], entry['size'], entry['mtimeNs']]
+            cost = len(json.dumps(item, separators=(',', ':'))) + 1
+            if size + cost > _REMOTE_BG_CHECKS_MAX_BYTES:
+                return None
+            checks.append(item)
+            size += cost
+    return checks
+
+
+def remote_bg_check_script(checks, norm):
+    """Build a small remote check reusing _resolve_transcript_target and open_validated_regular."""
+    import inspect
+
+    from dashboard_server_term_chat_msg import (
+        _clean_path,
+        _default_agy_roots,
+        _find_agy_transcript,
+        _find_codex_rollout,
+        _first_in_roots,
+        _match_root,
+        _path_under_roots,
+        _safe_session_id,
+        _walk_nofollow_open,
+        open_validated_regular,
+    )
+    srcs = [
+        inspect.getsource(fn)
+        for fn in (
+            norm._claude_config_dir, norm._resolve_transcript_target,
+            _clean_path, _walk_nofollow_open, _match_root, _path_under_roots,
+            open_validated_regular, _default_agy_roots, _find_codex_rollout,
+            _safe_session_id, _first_in_roots, _find_agy_transcript,
+        )
+    ]
+    checks_json = json.dumps(checks, separators=(',', ':'))
+    return (
+        'import errno,glob,heapq,json,os,re,stat,sys,time\n'
+        'from pathlib import Path\n'
+        + '\n'.join(srcs)
+        + '\nout={}\n'
+        f'for sid,source,p,dev,ino,sz,mt in json.loads({checks_json!r}):\n'
+        ' fd=None\n'
+        ' try:\n'
+        '  tpath,roots,_=_resolve_transcript_target(source,{"transcriptPath":p})\n'
+        '  if tpath!=p:\n'
+        '   out[sid]=0; continue\n'
+        '  fd,st=open_validated_regular(tpath,roots)\n'
+        '  out[sid]=int(st.st_dev==dev and st.st_ino==ino and st.st_size==sz and st.st_mtime_ns==mt)\n'
+        ' except (OSError,ValueError):\n'
+        '  out[sid]=0\n'
+        ' finally:\n'
+        '  if fd is not None:\n'
+        '   try: os.close(fd)\n'
+        '   except OSError: pass\n'
+        'print(json.dumps(out,separators=(",",":")))\n'
+    )
+
+
+def apply_task_cache_checks(background, target, source_fn, stats):
+    counts = {}
+    dirty = {}
+    with _lock:
+        for sid, meta in background.items():
+            source = source_fn(meta)
+            entry = _remote_task_cache.get(sid)
+            if (stats.get(sid) == 1 and entry and entry['target'] == target
+                    and not entry['hasPendingChild'] and entry['metaKey'] == task_cache_key(source, meta)):
+                counts[sid] = entry['count']
+            else:
+                dirty[sid] = meta
+    return counts, dirty
+
+
+def remember_task_cache(target, sid, meta_key, count, entry):
+    if not isinstance(sid, str) or not sid or _valid_task_cache_out(entry) is None:
+        return
+    with _lock:
+        if entry['unchanged']:
+            prev = _remote_task_cache.get(sid)
+            if not (prev and prev['target'] == target and prev['metaKey'] == meta_key
+                    and prev['path'] == entry['path'] and prev['dev'] == entry['dev']
+                    and prev['ino'] == entry['ino'] and prev['size'] == entry['size']
+                    and prev['mtimeNs'] == entry['mtimeNs'] and prev['offset'] == entry['offset']):
+                _remote_task_cache.pop(sid, None)
+                return
+            state = prev['state']
+        else:
+            state = entry['state']
+        _remote_task_cache[sid] = {
+            'target': target, 'metaKey': meta_key, 'source': entry['source'],
+            'path': entry['path'], 'real': entry['real'],
+            'dev': entry['dev'], 'ino': entry['ino'],
+            'size': entry['size'], 'mtimeNs': entry['mtimeNs'], 'offset': entry['offset'],
+            'count': max(0, count), 'hasPendingChild': entry['hasPendingChild'],
+            'state': state,
+        }
+
+
+def drop_task_cache(sid):
+    with _lock:
+        _remote_task_cache.pop(sid, None)
 
 
 def child_done_entry(session_id):
@@ -454,6 +727,8 @@ def prune_child_done(present_ids):
     with _lock:
         for sid in [k for k in _remote_child_done if k not in keep]:
             _remote_child_done.pop(sid, None)
+        for sid in [k for k in _remote_task_cache if k not in keep]:
+            _remote_task_cache.pop(sid, None)
 
 
 def _child_done_sig(st, tasks, tid, uri):
@@ -462,23 +737,38 @@ def _child_done_sig(st, tasks, tid, uri):
     return hashlib.sha256(raw.encode('utf-8')).hexdigest()[:16]
 
 
-def read_tasks(path, roots, source, max_line_bytes, strip_fn, *, header_check=None, child_done_in=None):
+def read_tasks(path, roots, source, max_line_bytes, strip_fn, *, header_check=None, child_done_in=None,
+               seed=None, meta_out=None):
     """Advance only over complete records. Keep no prompts or result bodies in the index."""
     known = set()
     if child_done_in is not None:
         if _valid_child_done_list(child_done_in) is None:
             raise ValueError('invalid childDone option')
         known = set(child_done_in)
+    if seed is not None and _valid_task_seed_in(seed) is None:
+        raise ValueError('invalid taskCache option')
     fd, st = open_validated_regular(path, roots)
     try:
         if header_check:
             header_check(fd)
         with _lock:
             key = source, path, st.st_dev, st.st_ino
-            offset, size, modified, tasks = _cache.pop(key, (0, 0, 0, Tasks()))
+            from_seed = False
+            if key in _cache:
+                offset, size, modified, tasks = _cache.pop(key)
+            elif seed is not None and (seed['path'] == path and seed['dev'] == st.st_dev and seed['ino'] == st.st_ino):
+                offset, size, modified = seed['offset'], seed['size'], seed['mtimeNs']
+                tasks = Tasks.from_state(seed['state'])
+                from_seed = True
+            else:
+                offset, size, modified, tasks = 0, 0, 0, Tasks()
             if st.st_size < size or (st.st_size == size and st.st_mtime_ns != modified):
-                offset, tasks = 0, Tasks()
-            records, _, _, offset = _read_jsonl_forward(fd, st, offset, max_line_bytes, strip_fn)
+                offset, tasks, from_seed = 0, Tasks(), False
+            file_unchanged = (from_seed or (size > 0 or offset > 0)) and st.st_size == size and st.st_mtime_ns == modified
+            if file_unchanged:
+                records = []
+            else:
+                records, _, _, offset = _read_jsonl_forward(fd, st, offset, max_line_bytes, strip_fn)
             for start, raw in records:
                 meta = _agy_rec_meta(start, raw)
                 if not meta:
@@ -492,6 +782,7 @@ def read_tasks(path, roots, source, max_line_bytes, strip_fn, *, header_check=No
                 else:
                     tasks.agy(meta, ts)
             tasks.missing = ''
+            child_changed = False
             for tid, uri in tasks.children.items():
                 if tid not in tasks.ends or tid in tasks.child_done:
                     continue
@@ -502,12 +793,14 @@ def read_tasks(path, roots, source, max_line_bytes, strip_fn, *, header_check=No
                 if sig in known:
                     tasks.child_done.add(tid)
                     tasks.child_done_sigs[tid] = sig
+                    child_changed = True
                     continue
                 try:
                     cfd, cs = open_validated_regular(unquote(child.path), roots)
                 except FileNotFoundError:
                     tasks.missing = f'Cannot check agent {tid}. Its log is missing.'
                     tasks.tasks[tid].update(status='error', isError=True)
+                    child_changed = True
                     continue
                 try:
                     end = _scan_jsonl_complete_eof(cfd, cs.st_size)
@@ -521,11 +814,22 @@ def read_tasks(path, roots, source, max_line_bytes, strip_fn, *, header_check=No
                         if finished:
                             tasks.child_done.add(tid)
                             tasks.child_done_sigs[tid] = sig
+                        child_changed = True
                 finally:
                     os.close(cfd)
             _cache[key] = offset, st.st_size, st.st_mtime_ns, tasks
             if len(_cache) > 64:
                 _cache.popitem(last=False)
+            if meta_out is not None:
+                unchanged = from_seed and st.st_size == size and st.st_mtime_ns == modified and not child_changed
+                meta_out.update(
+                    source=source, path=path, real=os.path.realpath(path),
+                    dev=st.st_dev, ino=st.st_ino, size=st.st_size, mtimeNs=st.st_mtime_ns,
+                    offset=offset, unchanged=unchanged,
+                    hasPendingChild=any(tid in tasks.ends and tid not in tasks.child_done for tid in tasks.children),
+                )
+                if not unchanged:
+                    meta_out['state'] = tasks.dump_state()
             return copy.deepcopy(tasks)
     finally:
         os.close(fd)

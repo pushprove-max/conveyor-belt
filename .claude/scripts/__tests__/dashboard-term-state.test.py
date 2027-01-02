@@ -2,11 +2,20 @@
 """Terminal activity rules with fixed tmux and observation times."""
 import contextlib
 import io
+import json
+import os
+import re
+import shutil
 import subprocess
+import sys
+import tempfile
+import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from dashboard_handlers import ds
+from fixture_dir import fixture_dir
 
 
 class TerminalState(unittest.TestCase):
@@ -318,6 +327,393 @@ class TerminalState(unittest.TestCase):
         self.assertEqual(by_id['host-ct-remote']['mode'], 'yolo')
         self.assertEqual(by_id['host-ct-remote']['model'], 'gpt-5.4')
         self.assertEqual(by_id['host-ct-remote']['effort'], 'low')
+
+    def test_claude_background_counts_from_transcript(self):
+        # Bug (#4980): Claude used Stop-hook @conveyor_background counts instead of len(tasks.running()).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cl_path = root / 'claude-4980.jsonl'
+            cl_path.write_text('', encoding='utf-8')
+
+            def run(sid, path):
+                opts = {
+                    'session_name': sid, '@conveyor_kind': 'foreman', '@conveyor_repo': 'repo',
+                    '@conveyor_cli': 'claude', '@conveyor_agent_session': sid,
+                    '@conveyor_agent_transcript': str(path), 'pane_id': '%1', 'pane_dead': '0',
+                    'pane_current_path': str(root), '@conveyor_background': '1798887435.995760:22',
+                }
+                line = re.sub(r'#\{([^}]+)\}', lambda m: opts.get(m[1], ''), ds.TERM_TMUX_LIST_FMT)
+                bg = {}
+                row = ds._term._term_parse_session_line(line, background=bg)
+                self.assertEqual((bg[sid]['transcriptPath'], bg[sid]['cwd']), (str(path), str(root)))
+                with mock.patch.object(
+                    ds._term_chat_norm, '_resolve_transcript_target',
+                    return_value=(str(path), [str(root)], sid),
+                ):
+                    ds._term_state.update_background([row], bg)
+                return row
+
+            self.assertNotIn('agentBackground', run('ct-4980-0', cl_path))
+            recs = [
+                {'type': 'assistant', 'uuid': 'a1', 'timestamp': '2027-01-01T10:00:00Z', 'message': {'content': [
+                    {'type': 'tool_use', 'id': 'c1', 'name': 'Bash', 'input': {'command': 'sleep 10'}},
+                    {'type': 'tool_use', 'id': 'c2', 'name': 'Agent', 'input': {'description': 'Worker'}},
+                ]}},
+                {'type': 'user', 'uuid': 'u1', 'timestamp': '2027-01-01T10:00:01Z', 'message': {'content': [
+                    {'type': 'tool_result', 'tool_use_id': 'c1', 'content': 'Task id: cmd-1'},
+                    {'type': 'tool_result', 'tool_use_id': 'c2', 'content': 'Async agent launched successfully. agentId: ag-1'},
+                ]}},
+            ]
+            cl_path.write_text(''.join(json.dumps(r) + '\n' for r in recs), encoding='utf-8')
+            self.assertEqual(run('ct-4980-2', cl_path)['agentBackground'], 2)
+            recs.append({
+                'type': 'user', 'uuid': 'u2', 'timestamp': '2027-01-01T10:00:10Z',
+                'origin': {'kind': 'task-notification'},
+                'message': {'content': '<task-notification><task-id>cmd-1</task-id><status>completed</status></task-notification>'},
+            })
+            cl_path.write_text(''.join(json.dumps(r) + '\n' for r in recs), encoding='utf-8')
+            self.assertEqual(run('ct-4980-1', cl_path)['agentBackground'], 1)
+            miss = run('ct-4980-miss', root / 'missing.jsonl')
+            self.assertIn('Could not read background tasks for claude', miss['agentBackgroundError'])
+
+    @unittest.skipUnless(shutil.which('tmux'), 'tmux not installed')
+    def test_remote_claude_background_single_ssh_and_incremental_cache(self):
+        # Bug (#4980 E1): remote Claude polls made an extra SSH request and reread the transcript from byte 0.
+        import dashboard_server_term_chat_tasks as chat_tasks
+        import dashboard_server_term_host as term_host
+
+        with tempfile.TemporaryDirectory(prefix='ct4980-') as tmp:
+            root = Path(tmp)
+            sock = os.path.join(fixture_dir(self.addCleanup, 'ct4980.', 24), 'tmux.sock')
+            proj = root / '.claude' / 'projects' / 'repo'
+            proj.mkdir(parents=True)
+            cl_path = proj / 's-4980.jsonl'
+            init_line = json.dumps({'type': 'user', 'uuid': 'u0', 'timestamp': '2027-01-01T09:59:00Z',
+                                    'message': {'content': 'hi'}}) + '\n'
+            cl_path.write_text(init_line, encoding='utf-8')
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ('TMUX', 'XDG_STATE_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ANTIGRAVITY_APP_DATA_DIR')}
+            env['HOME'] = str(root)
+            subprocess.run([
+                'tmux', '-S', sock, '-f', '/dev/null', 'new-session', '-d', '-s', 'ct-4980', 'cat',
+                ';', 'set-option', '-t', '=ct-4980:', '@conveyor_kind', 'foreman',
+                ';', 'set-option', '-t', '=ct-4980:', '@conveyor_repo', 'repo',
+                ';', 'set-option', '-t', '=ct-4980:', '@conveyor_cli', 'claude',
+                ';', 'set-option', '-t', '=ct-4980:', '@conveyor_agent_session', 's-4980',
+                ';', 'set-option', '-t', '=ct-4980:', '@conveyor_agent_transcript', str(cl_path),
+            ], env=env, check=True)
+            self.addCleanup(subprocess.run, ['tmux', '-S', sock, 'kill-server'],
+                            env=env, capture_output=True, check=False)
+
+            bin_dir = root / 'bin'
+            bin_dir.mkdir()
+            ssh_log = root / 'ssh.log'
+            ssh_stub = bin_dir / 'ssh'
+            ssh_stub.write_text(
+                '#!/bin/sh\nfor cmd; do :; done\nprintf "CALL\\n" >> "$SSH_LOG"\nexec sh -c "$cmd"\n',
+                encoding='utf-8',
+            )
+            ssh_stub.chmod(0o755)
+            offsets = []
+            real_remote_script = ds._term_chat_norm.remote_script
+
+            def spy_remote_script(**kwargs):
+                opts = kwargs.get('opts') or {}
+                if 'taskCache' in opts:
+                    offsets.append(opts['taskCache']['host-ct-4980']['offset'])
+                else:
+                    offsets.append(0)
+                return real_remote_script(**kwargs)
+
+            def poll():
+                ssh_log.write_text('', encoding='utf-8')
+                rows = term_host.term_host_list_sessions(
+                    'ops@box.example.com', 'box', sock, deadline=time.monotonic() + 5, observations={})
+                calls = [line for line in ssh_log.read_text(encoding='utf-8').splitlines() if line]
+                return rows[0], calls
+
+            run_env = {**env, 'PATH': f'{bin_dir}:{env.get("PATH", "")}', 'SSH_LOG': str(ssh_log)}
+            with mock.patch.dict(os.environ, run_env, clear=True), \
+                    mock.patch.dict(chat_tasks._remote_task_cache, clear=True), \
+                    mock.patch.dict(chat_tasks._remote_child_done, clear=True), \
+                    mock.patch.object(ds._term_chat_norm, 'remote_script', side_effect=spy_remote_script):
+                # Poll 1 (cold): 1 SSH call only, reads transcript once, caches state.
+                row, calls = poll()
+                self.assertEqual(len(calls), 1, calls)
+                self.assertNotIn('agentBackground', row)
+                self.assertNotIn('agentBackgroundError', row)
+                self.assertEqual(offsets, [0])
+
+                # Poll 2 (unchanged): 1 SSH call only, no remote_script(), no reread.
+                row, calls = poll()
+                self.assertEqual(len(calls), 1, calls)
+                self.assertNotIn('agentBackground', row)
+                self.assertEqual(len(offsets), 1)
+
+                # Poll 3 (transcript grew with 2 running tasks): 1 SSH call only, resumes from offset.
+                recs = [
+                    {'type': 'assistant', 'uuid': 'a1', 'timestamp': '2027-01-01T10:00:00Z', 'message': {'content': [
+                        {'type': 'tool_use', 'id': 'c1', 'name': 'Bash', 'input': {'command': 'sleep 10'}},
+                        {'type': 'tool_use', 'id': 'c2', 'name': 'Agent', 'input': {'description': 'Worker'}},
+                    ]}},
+                    {'type': 'user', 'uuid': 'u1', 'timestamp': '2027-01-01T10:00:01Z', 'message': {'content': [
+                        {'type': 'tool_result', 'tool_use_id': 'c1', 'content': 'Task id: cmd-1'},
+                        {'type': 'tool_result', 'tool_use_id': 'c2', 'content': 'Async agent launched successfully. agentId: ag-1'},
+                    ]}},
+                ]
+                grown = init_line + ''.join(json.dumps(r) + '\n' for r in recs)
+                cl_path.write_text(grown, encoding='utf-8')
+                row, calls = poll()
+                self.assertEqual(len(calls), 1, calls)
+                self.assertEqual(row.get('agentBackground'), 2, row)
+                self.assertEqual(offsets[-1], len(init_line.encode('utf-8')))
+
+                # Poll 4 (unchanged with 2 running): 1 SSH call only.
+                row, calls = poll()
+                self.assertEqual(len(calls), 1, calls)
+                self.assertEqual(row.get('agentBackground'), 2, row)
+                self.assertEqual(len(offsets), 2)
+
+                # Poll 5 (one ended): 1 SSH call only, resumes from previous end, count drops to 1.
+                end_line = json.dumps({
+                    'type': 'user', 'uuid': 'u2', 'timestamp': '2027-01-01T10:00:10Z',
+                    'origin': {'kind': 'task-notification'},
+                    'message': {'content': '<task-notification><task-id>cmd-1</task-id><status>completed</status></task-notification>'},
+                }) + '\n'
+                cl_path.write_text(grown + end_line, encoding='utf-8')
+                row, calls = poll()
+                self.assertEqual(len(calls), 1, calls)
+                self.assertEqual(row.get('agentBackground'), 1, row)
+                self.assertEqual(offsets[-1], len(grown.encode('utf-8')))
+
+                # Bug (#4980 E3): chmod 000 on a cached transcript must not serve the cached count.
+                if os.geteuid() != 0:
+                    cl_path.chmod(0)
+                    try:
+                        row, calls = poll()
+                        self.assertEqual(len(calls), 1, calls)
+                        self.assertNotIn('agentBackground', row)
+                        self.assertIn('agentBackgroundError', row)
+                        self.assertNotIn('host-ct-4980', chat_tasks._remote_task_cache)
+                    finally:
+                        cl_path.chmod(0o644)
+                    # Re-warm cache before testing symlink replacement.
+                    row, calls = poll()
+                    self.assertEqual(len(calls), 1, calls)
+                    self.assertEqual(row.get('agentBackground'), 1, row)
+
+                # Restore cl_path before next check.
+                real_target = root / 'outside.jsonl'
+                real_target.write_text('', encoding='utf-8')
+                cl_path.unlink()
+                cl_path.symlink_to(real_target)
+                row, calls = poll()
+                self.assertEqual(len(calls), 1, calls)
+                self.assertIn('agentBackgroundError', row)
+                self.assertNotIn('host-ct-4980', chat_tasks._remote_task_cache)
+
+                # Bug (#4980 E3): Antigravity data dir aged out of registry must fail the cached check.
+                agy_dir = root / 'agy-old'
+                agy_log = agy_dir / 'brain' / 's-agy' / '.system_generated' / 'logs' / 'transcript.jsonl'
+                agy_log.parent.mkdir(parents=True)
+                agy_log.write_text('', encoding='utf-8')
+                agy_st = agy_log.stat()
+                state_dir = root / '.local' / 'state' / 'conveyor'
+                state_dir.mkdir(parents=True)
+                reg_path = state_dir / 'agy-data-dirs.json'
+                now_i = int(time.time())
+                chk_script = chat_tasks.remote_bg_check_script(
+                    [['host-agy', 'antigravity', str(agy_log), agy_st.st_dev, agy_st.st_ino, agy_st.st_size, agy_st.st_mtime_ns]],
+                    ds._term_chat_norm,
+                )
+                reg_path.write_text(json.dumps({str(agy_dir): now_i - 60}), encoding='utf-8')
+                res_ok = subprocess.run([sys.executable, '-IS', '-c', chk_script], env=run_env,
+                                        capture_output=True, text=True, check=True)
+                self.assertEqual(json.loads(res_ok.stdout), {'host-agy': 1})
+                reg_path.write_text(json.dumps({str(agy_dir): now_i - 31 * 86400}), encoding='utf-8')
+                res_old = subprocess.run([sys.executable, '-IS', '-c', chk_script], env=run_env,
+                                         capture_output=True, text=True, check=True)
+                self.assertEqual(json.loads(res_old.stdout), {'host-agy': 0})
+
+                # Bug (#4980): remote_bg_check_script reuses _resolve_transcript_target for Claude and Codex roots.
+                cx_dir = root / '.codex' / 'sessions' / '2027' / '01' / '01'
+                cx_dir.mkdir(parents=True)
+                cx_log = cx_dir / 'rollout-1.jsonl'
+                cx_log.write_text('', encoding='utf-8')
+                cx_st = cx_log.stat()
+                cx_script = chat_tasks.remote_bg_check_script(
+                    [['host-cx', 'codex', str(cx_log), cx_st.st_dev, cx_st.st_ino, cx_st.st_size, cx_st.st_mtime_ns]],
+                    ds._term_chat_norm,
+                )
+                res_cx_ok = subprocess.run([sys.executable, '-IS', '-c', cx_script], env=run_env,
+                                           capture_output=True, text=True, check=True)
+                self.assertEqual(json.loads(res_cx_ok.stdout), {'host-cx': 1})
+                res_cx_moved = subprocess.run([sys.executable, '-IS', '-c', cx_script],
+                                              env={**run_env, 'CODEX_HOME': str(root / 'other-codex')},
+                                              capture_output=True, text=True, check=True)
+                self.assertEqual(json.loads(res_cx_moved.stdout), {'host-cx': 0})
+
+                # Bug (#4980 E2): GET /api/terms batch path (deadline=None, batch=True) uses 1 SSH call.
+                cl_path.unlink()
+                cl_path.write_text(init_line, encoding='utf-8')
+                ssh_log.write_text('', encoding='utf-8')
+                rows_no_dl = term_host.term_host_list_sessions('ops@box.example.com', 'box', sock, batch=True)
+                calls_no_dl = [line for line in ssh_log.read_text(encoding='utf-8').splitlines() if line]
+                self.assertEqual(len(calls_no_dl), 1, calls_no_dl)
+                self.assertNotIn('agentBackground', rows_no_dl[0])
+                self.assertNotIn('agentBackgroundError', rows_no_dl[0])
+
+                # Bug (#4980 E5): GET /api/terms batch path keeps a cached waiting permission prompt.
+                waiting_obs = {'agentState': 'waiting', 'agentSource': 'pane', 'agentDetail': 'permission',
+                               'agentUpdatedAt': ds.stamp(100)}
+                with mock.patch.object(ds._term_state, '_term_previous_panes',
+                                       side_effect=lambda panes: {k: waiting_obs for k in panes}):
+                    rows_wait = term_host.term_host_list_sessions('ops@box.example.com', 'box', sock, batch=True)
+                self.assertEqual((rows_wait[0].get('agentState'), rows_wait[0].get('agentDetail'),
+                                  rows_wait[0].get('waitingSince')),
+                                 ('waiting', 'permission', ds.stamp(100)))
+
+                # Bug (#4980): remote_bg_command resolves Python outside PATH and keeps tmux rows without Python.
+                import dashboard_server_term_browser as term_browser
+                no_py_dir = root / 'no-py-bin'
+                no_py_dir.mkdir()
+                for tool in ('tmux', 'sh', 'head', 'cat'):
+                    found = shutil.which(tool)
+                    if found:
+                        (no_py_dir / tool).symlink_to(found)
+                with mock.patch.object(term_browser, '_PYTHON_CANDIDATES', ('python3', 'python', sys.executable)):
+                    rows_ext_py = term_host.term_host_list_sessions('ops@box.example.com', 'box', sock, batch=True)
+                self.assertEqual(rows_ext_py[0]['id'], 'host-ct-4980')
+                self.assertNotIn('agentBackgroundError', rows_ext_py[0])
+                with mock.patch.object(term_browser, '_PYTHON_CANDIDATES', ('missing-py-4980',)), \
+                        mock.patch.dict(os.environ, {**run_env, 'PATH': f'{bin_dir}:{no_py_dir}'}, clear=True):
+                    rows_no_py = term_host.term_host_list_sessions(
+                        'ops@box.example.com', 'box', sock, deadline=time.monotonic() + 5, observations={})
+                self.assertEqual(rows_no_py[0]['id'], 'host-ct-4980')
+
+                # Bug (#4980): early tmux exit (no sessions) returns immediately without hanging on stdin.
+                empty_sock = os.path.join(fixture_dir(self.addCleanup, 'ct4980e.', 24), 'tmux.sock')
+                subprocess.run(['tmux', '-S', empty_sock, '-f', '/dev/null', 'new-session', '-d', '-s', 'tmp', 'cat',
+                                ';', 'kill-session', '-t', '=tmp:'], env=env, check=True)
+                self.addCleanup(subprocess.run, ['tmux', '-S', empty_sock, 'kill-server'],
+                                env=env, capture_output=True, check=False)
+                t0 = time.monotonic()
+                empty_rows = term_host.term_host_list_sessions(
+                    'ops@box.example.com', 'box', empty_sock, deadline=time.monotonic() + 5, observations={})
+                self.assertEqual(empty_rows, [])
+                self.assertLess(time.monotonic() - t0, 3.0)
+
+                # Bug (#4980): bg_timeout keeps a valid background count after tmux consumes most of deadline.
+                cl_path.write_text(grown, encoding='utf-8')
+                chat_tasks._remote_task_cache.clear()
+                mono_vals = iter([11.8, 11.8, 12.1])
+                orig_mono = time.monotonic
+
+                def fake_mono():
+                    return next(mono_vals, orig_mono())
+
+                def fake_read_lists(proc, mkr, _dl):
+                    return ds._term_state._core._term_read_lists(proc, mkr, orig_mono() + 5, monotonic_fn=orig_mono)
+
+                marker = 'm' * 32
+                bg_box = {}
+                on_bg, on_trailer, on_bg_error, apply_bg = ds._term_state.make_remote_bg_handler(
+                    bg_box, 'ops@box.example.com')
+
+                def parse_bg(rows, panes):
+                    parsed, _ = term_host._term_host_rows(rows, 'ops@box.example.com', 'box', sock, panes, bg_box)
+                    return parsed
+
+                import shlex
+                sessions_bt, _ = ds._term_state._core.term_batch_state(
+                    12.0,
+                    lambda args: [
+                        'sh', '-c',
+                        ds._term_state.remote_bg_command(
+                            f'tmux -N -S {shlex.quote(sock)} {shlex.join(args)}', marker),
+                    ],
+                    parse_bg, lambda _run: [], prefix='host-', capture=False, marker=marker,
+                    list_fmt=ds.TERM_TMUX_LIST_FMT, panes_fmt=ds._term.TERM_TMUX_PANES_STATE_FMT,
+                    read_lists_fn=fake_read_lists, on_bg=on_bg, on_trailer=on_trailer,
+                    on_bg_error=on_bg_error, bg_timeout=2.0, monotonic_fn=fake_mono,
+                )
+                self.assertIn('host-ct-4980', bg_box)
+                apply_bg(sessions_bt)
+                self.assertEqual(sessions_bt[0].get('agentBackground'), 2, sessions_bt)
+                self.assertNotIn('agentBackgroundError', sessions_bt[0])
+
+                # Restore cl_path as symlink check expectation wasn't needed after this point.
+                real_target = root / 'outside.jsonl'
+                real_target.write_text('', encoding='utf-8')
+                cl_path.unlink()
+                cl_path.symlink_to(real_target)
+                row, calls = poll()
+                self.assertEqual(len(calls), 1, calls)
+                self.assertIn('agentBackgroundError', row)
+                self.assertNotIn('host-ct-4980', chat_tasks._remote_task_cache)
+
+            # Bug (#4980 E4): term_ssh_tmux_argv supports omitting exec without duplicating socket/tmux logic.
+            warm_no_exec = term_host.term_ssh_tmux_argv('ops@box.example.com', sock, ['-u', 'list-sessions'],
+                                                        poll=True, use_exec=False)
+            self.assertIn(f'"$t" -N -S {sock} -u list-sessions', warm_no_exec[-1])
+            self.assertNotIn('exec "$t"', warm_no_exec[-1])
+            with self.assertRaises(ValueError):
+                term_host.term_ssh_tmux_argv('ops@box.example.com', '../bad', ['list-sessions'], use_exec=False)
+
+            # Invalid taskCache shapes fail closed.
+            with self.assertRaisesRegex(ValueError, 'invalid taskCache option'):
+                chat_tasks.background_counts(ds._term_chat_norm, {}, [], task_cache_in={'s': 'bad'})
+            bad_reply = subprocess.CompletedProcess(['ssh'], 0, json.dumps({
+                'counts': {'host-ct-4980': 0}, 'childDone': {},
+                'taskCache': {'host-ct-4980': {
+                    'source': 'claude', 'path': str(cl_path), 'real': str(cl_path),
+                    'dev': 1, 'ino': 1, 'size': 0, 'mtimeNs': 0, 'offset': 0,
+                    'unchanged': True, 'hasPendingChild': False,
+                }},
+            }), '')
+            with mock.patch.dict(chat_tasks._remote_task_cache, clear=True), \
+                    mock.patch.object(term_host, '_term_run_isolated_ssh', return_value=bad_reply):
+                bad_rows = [{'id': 'host-ct-4980'}]
+                ds._term_state.update_background(bad_rows, {'host-ct-4980': {
+                    'kind': 'foreman', 'repo': 'repo', 'cli': 'claude', 'agentSessionId': 's-4980',
+                }}, 'ops@box.example.com')
+                self.assertIn('invalid remote background task counts', bad_rows[0]['agentBackgroundError'])
+
+            # Bug (#4980 E6): untimed Codex calls and completions round-trip through Tasks.from_state / cache reply.
+            cx_root = root / '.codex' / 'sessions' / '2027' / '01' / '02'
+            cx_root.mkdir(parents=True, exist_ok=True)
+            cx_file = cx_root / 'rollout-1-cx-e6.jsonl'
+            cx_file.write_text(
+                json.dumps({'type': 'response_item', 'payload': {
+                    'type': 'function_call', 'call_id': 'xc1', 'name': 'shell_command', 'arguments': '{}'}}) + '\n',
+                encoding='utf-8',
+            )
+            untimed_tasks = chat_tasks.Tasks()
+            untimed_tasks.codex({'type': 'response_item', 'payload': {
+                'type': 'function_call', 'call_id': 'xc1', 'name': 'shell_command', 'arguments': '{}'}}, None)
+            untimed_tasks.start('tid-1', 'xc0', None, kind='run')
+            untimed_tasks.end('tid-1', 'ok', None)
+            restored = chat_tasks.Tasks.from_state(untimed_tasks.dump_state())
+            self.assertIsNotNone(restored)
+            self.assertEqual(restored.calls['xc1'], ('shell_command', '', None))
+            self.assertIsNone(restored.ends['tid-1'])
+            st = cx_file.stat()
+            cx_reply = json.dumps({
+                'counts': {'host-cx': 0, 'host-cl': 2}, 'childDone': {},
+                'taskCache': {'host-cx': {
+                    'source': 'codex', 'path': str(cx_file), 'real': str(cx_file),
+                    'dev': st.st_dev, 'ino': st.st_ino, 'size': st.st_size, 'mtimeNs': st.st_mtime_ns,
+                    'offset': st.st_size, 'unchanged': False, 'hasPendingChild': False,
+                    'state': untimed_tasks.dump_state(),
+                }},
+            })
+            bg_e6 = {'host-cx': {'cli': 'codex', 'agentSessionId': 'cx-e6', 'transcriptPath': str(cx_file)},
+                     'host-cl': {'cli': 'claude', 'agentSessionId': 'cl-e6'}}
+            mkeys = {sid: chat_tasks.task_cache_key(m['cli'], m) for sid, m in bg_e6.items()}
+            with mock.patch.dict(chat_tasks._remote_task_cache, clear=True):
+                got_counts = ds._term_state._parse_remote_bg_reply(
+                    cx_reply, bg_e6, 'ops@box.example.com', mkeys, {}, chat_tasks)
+            self.assertEqual(got_counts, {'host-cx': 0, 'host-cl': 2})
 
 
 if __name__ == '__main__':

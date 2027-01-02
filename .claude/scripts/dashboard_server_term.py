@@ -61,7 +61,7 @@ TERM_SERVICE_SCRIPT = os.path.join(_base.HERE, 'dashboard_term_service.sh')
 TERM_TMUX_LIST_FMT = (
     _BASE_TERM_TMUX_LIST_FMT + '\t'
     '#{pane_id}\t#{@conveyor_agent_session}\t#{@conveyor_foreman_session}\t#{@conveyor_foreman_cli}\t#{@conveyor_foreman_dir}\t'
-    + TERM_TMUX_CLOCK_FMT + '\t#{@conveyor_background}\t#{@conveyor_agent_transcript}\t#{pane_current_path}'
+    + TERM_TMUX_CLOCK_FMT + '\t#{@conveyor_agent_transcript}\t#{pane_current_path}'
 )
 # One tmux command for the sessions and all their panes. list-sessions reads only the active pane, but a session marked dead
 # can have a live pane, and a split session can wait, work or have a finished turn in a background pane. A pane's line starts
@@ -150,7 +150,7 @@ def term_attach_command(sock_path, session_name, *, no_start=True):
 
 def _term_parse_session_line(line, *, panes=None, background=None):
     parts = line.split('\t')
-    parts += [''] * (33 - len(parts))
+    parts += [''] * (32 - len(parts))
     item, sock_path = term_parse_session_fields(
         '\t'.join(parts[:24]), panes=panes, stamp_fn=_auth.stamp,
         state_fn=functools.partial(_term_state.term_agent_state, clock=parts[29]),

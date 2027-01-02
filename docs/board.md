@@ -553,6 +553,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   If work continues after the turn, a dim ring and a count such as **3 in background** appear in the session list, on the project tab and on the status line.
   You still get the alert and the unread mark when the turn ends. You can send a message or use **Clear context**.
   The dialog tells you how many tasks still run.
+  Work started before `/clear` belongs to the earlier conversation and is not counted in the new one.
   When an agent finishes a turn after working, a small lavender unread dot appears on its tab and rail row.
   The dot stays when the session becomes **Idle** or starts a new turn, and when another pane of a split session works or waits. It clears only while that session is open in a focused, visible window, never while hidden in an inactive tab.
   In a split session, a report of a finished turn with OSC 7501 does not name its pane, so Conveyor shows each such report as a new finished turn. If a report comes late or comes again, a turn that you already read can show **Finished turn** and the dot again.

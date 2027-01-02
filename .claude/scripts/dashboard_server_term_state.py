@@ -71,14 +71,17 @@ def term_reuse_panes(panes, observations=None):
     return _core.term_reuse_panes(panes, observations)
 
 
-def _term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True, on_clock=None):
+def _term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True, on_clock=None,
+                      marker=None, on_trailer=None, on_bg=None, on_bg_error=None, bg_timeout=2.0,
+                      reuse_previous=False):
     def on_cleanup(args, timed_out, returncode):
         if prefix and (timed_out or returncode == 255):
             # Match run_script without charging SSH liveness checks to the activity deadline.
             threading.Thread(target=_ssh.ssh_mux_clear, args=(args,), kwargs={'probe': timed_out}, daemon=True).start()
 
     return _core.term_batch_state(
-        deadline, argv, parse, on_error, prefix=prefix, capture=capture,
+        deadline, argv, parse, on_error, prefix=prefix, capture=capture, marker=marker, on_trailer=on_trailer,
+        on_bg=on_bg, on_bg_error=on_bg_error, bg_timeout=bg_timeout, reuse_previous=reuse_previous,
         list_fmt=_term.TERM_TMUX_LIST_FMT,
         panes_fmt=_term.TERM_TMUX_PANES_STATE_FMT,
         apply_dead_fn=_term._term_apply_dead_sessions,
@@ -237,61 +240,97 @@ def rename_session(handler, user, store):
 
 
 def queue_background(background, item, fields):
-    stamp, _, count = fields[30].partition(':')
-    if fields[30]:
-        if not re.fullmatch(r'[0-9]{1,12}(?:\.[0-9]{1,6})?', stamp) or not re.fullmatch(r'[0-9]{1,9}', count):
-            item['agentBackgroundError'] = 'Cannot count background tasks. The Stop hook gave an invalid count or time.'
-        elif int(count):
-            item['agentBackground'] = int(count)
-    if background is None or not (item.get('agentSessionId') or fields[31]):
-        return
-    cli = fields[27] or item.get('cli')
-    if cli == 'claude' and not item.get('agentBackground'):
+    if background is None or not (item.get('agentSessionId') or fields[30]):
         return
     background[item['id']] = {
-        'kind': item['kind'], 'repo': item['repo'], 'cli': cli, 'agentSessionId': item.get('agentSessionId'),
+        'kind': item['kind'], 'repo': item['repo'], 'cli': fields[27] or item.get('cli'),
+        'agentSessionId': item.get('agentSessionId'),
         'foremanSession': fields[26], 'foremanCli': fields[27], 'foremanDir': fields[28],
-        'transcriptPath': fields[31], 'cwd': fields[32], 'count': item.get('agentBackground', 0),
-        'stamp': float(stamp) if item.get('agentBackground') else 0,
+        'transcriptPath': fields[30], 'cwd': fields[31],
     }
 
 
-def update_background(rows, background, target=None):
-    """Read all counts after the tmux batch, with one trip to a build host."""
-    if not background:
-        return
-    import dashboard_server_term_chat as chat
-    import dashboard_server_term_chat_norm as norm
-    import dashboard_server_term_chat_tasks as tasks
-    roots = chat._allowed_foreman_roots(remote=bool(target)) if any(
-        norm._resolve_chat_source(m) == 'foreman' for m in background.values()) else []
-    if target:
-        opts = {'action': 'background', 'sessions': background, 'foremanRoots': roots}
-        done_in = tasks.child_done_for(background.keys())
-        if done_in:
-            opts['childDone'] = done_in
-        cmd = "python3 -IS - ''"
-        try:
-            run = _host._term_run_isolated_ssh(_host.term_ssh_argv(target, cmd, poll=True), 2,
-                                               'remote background tasks', stdin=norm.remote_script(opts=opts))
-            _host._term_host_check_rc(run, None, target, 'could not read remote background tasks')
-            reply = json.loads(run.stdout)
-            if (not isinstance(reply, dict) or set(reply) != {'counts', 'childDone'}
-                    or not isinstance(reply['counts'], dict) or reply['counts'].keys() != background.keys()
-                    or not all(type(c) is int and c >= 0 or isinstance(c, str) for c in reply['counts'].values())
-                    or tasks._valid_child_done_map(reply['childDone']) is None
-                    or not reply['childDone'].keys() <= background.keys()):
-                raise ValueError('invalid remote background task counts')
-            counts = reply['counts']
-            for sid, sigs in reply['childDone'].items():
-                tasks.remember_child_done(sid, sigs)
-        except (_auth.Refused, ValueError) as exc:
-            counts = dict.fromkeys(background, f'Could not read remote background tasks: {exc}')
-    else:
-        for meta in background.values():
-            if norm._resolve_chat_source(meta) == 'foreman' and not meta['foremanDir']:
-                meta['foremanDir'] = chat._local_resolve_foreman_dir(meta)
-        counts = norm.background_counts(norm, background, roots)
+_REMOTE_BG_WRAP_PY = (
+    'import os,subprocess,sys,threading\n'
+    'm=sys.argv[1]\n'
+    'def rn(n):\n'
+    ' out=bytearray()\n'
+    ' while len(out)<n:\n'
+    '  b=sys.stdin.buffer.read(n-len(out))\n'
+    '  if not b: raise EOFError("short frame")\n'
+    '  out.extend(b)\n'
+    ' return bytes(out)\n'
+    'p=subprocess.Popen(sys.argv[2:],stdin=subprocess.PIPE)\n'
+    'def feed():\n'
+    ' try:\n'
+    '  h=sys.stdin.buffer.readline()\n'
+    '  if h: p.stdin.write(rn(int(h)))\n'
+    '  p.stdin.close()\n'
+    ' except (BrokenPipeError,OSError,ValueError,EOFError):\n'
+    '  try: p.stdin.close()\n'
+    '  except OSError: pass\n'
+    't=threading.Thread(target=feed,daemon=True)\n'
+    't.start()\n'
+    'rc=p.wait()\n'
+    'if rc!=0:\n'
+    ' sys.stdout.flush(); sys.stderr.flush(); os._exit(rc if rc>0 else 128-rc)\n'
+    't.join()\n'
+    'def run_py(code,tag,end=""):\n'
+    ' sys.stdout.write(m+tag+"\\n"); sys.stdout.flush()\n'
+    ' subprocess.run([sys.executable,"-IS","-",""],input=code,check=False)\n'
+    ' if end: sys.stdout.write(end)\n'
+    ' sys.stdout.flush()\n'
+    'while True:\n'
+    ' h=sys.stdin.buffer.readline()\n'
+    ' if not h: break\n'
+    ' kind,_,num=h.decode("ascii",errors="replace").strip().partition(" ")\n'
+    ' try: n=int(num or "0")\n'
+    ' except ValueError: sys.exit(2)\n'
+    ' if kind=="end" or n<=0: break\n'
+    ' if kind not in ("chk","run"): sys.exit(2)\n'
+    ' try: code=rn(n)\n'
+    ' except EOFError: sys.exit(2)\n'
+    ' if kind=="chk": run_py(code,"chk",m+"chkend\\n")\n'
+    ' else:\n'
+    '  run_py(code,"bg")\n'
+    '  break\n'
+    'sys.exit(rc)\n'
+)
+
+
+def remote_bg_command(cmd, marker):
+    import shlex
+
+    import dashboard_server_term_browser as _browser
+    cands = ' '.join(shlex.quote(c) for c in _browser._PYTHON_CANDIDATES)
+    return (
+        f'py=""; for c in {cands}; do '
+        'command -v "$c" >/dev/null 2>&1 || continue; '
+        '"$c" -IS -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" </dev/null >/dev/null 2>&1 || continue; '
+        'py=$c; break; done; '
+        'if [ -n "$py" ]; then '
+        f'exec "$py" -IS -c {shlex.quote(_REMOTE_BG_WRAP_PY)} '
+        f'{shlex.quote(marker)} sh -c {shlex.quote(cmd)}; '
+        'fi; '
+        '(IFS= read -r _h || exit 0; case "$_h" in ""|*[!0-9]*) exit 0;; esac; '
+        f'[ "$_h" -gt 0 ] && head -c "$_h" 2>/dev/null) | sh -c {shlex.quote(cmd)}'
+    )
+
+
+def parse_remote_bg_stats(trailer):
+    if not trailer:
+        return {}
+    try:
+        data = json.loads(trailer)
+    except ValueError:
+        return {}
+    if not isinstance(data, dict) or not all(
+            isinstance(k, str) and type(v) is int and v in (0, 1) for k, v in data.items()):
+        return {}
+    return data
+
+
+def _apply_background_counts(rows, counts):
     for item in rows:
         count = counts.get(item['id'])
         if item.get('dead') or count == 0:
@@ -300,6 +339,143 @@ def update_background(rows, background, target=None):
             item['agentBackgroundError'] = count
         elif count:
             item['agentBackground'] = count
+
+
+def _remote_bg_opts(background, target, chat, norm, tasks):
+    roots = chat._allowed_foreman_roots(remote=True) if any(
+        norm._resolve_chat_source(m) == 'foreman' for m in background.values()) else []
+    meta_keys = {sid: tasks.task_cache_key(norm._resolve_chat_source(meta), meta)
+                 for sid, meta in background.items()}
+    opts = {'action': 'background', 'sessions': background, 'foremanRoots': roots}
+    done_in = tasks.child_done_for(background.keys())
+    if done_in:
+        opts['childDone'] = done_in
+    cache_in = tasks.task_cache_for(target, meta_keys)
+    if cache_in:
+        opts['taskCache'] = cache_in
+    return opts, meta_keys, cache_in
+
+
+def _parse_remote_bg_reply(stdout, background, target, meta_keys, cache_in, tasks):
+    reply = json.loads(stdout)
+    if (not isinstance(reply, dict) or set(reply) != {'counts', 'childDone', 'taskCache'}
+            or not isinstance(reply['counts'], dict) or reply['counts'].keys() != background.keys()
+            or not all(type(c) is int and c >= 0 or isinstance(c, str) for c in reply['counts'].values())
+            or tasks._valid_child_done_map(reply['childDone']) is None
+            or not reply['childDone'].keys() <= background.keys()
+            or tasks._valid_task_cache_map(reply['taskCache'], tasks._valid_task_cache_out) is None
+            or not reply['taskCache'].keys() <= background.keys()
+            or any(v['unchanged'] and k not in cache_in for k, v in reply['taskCache'].items())):
+        raise ValueError('invalid remote background task counts')
+    counts = reply['counts']
+    for sid, sigs in reply['childDone'].items():
+        tasks.remember_child_done(sid, sigs)
+    for sid, count in counts.items():
+        entry = reply['taskCache'].get(sid)
+        if isinstance(count, str) or entry is None:
+            tasks.drop_task_cache(sid)
+        else:
+            tasks.remember_task_cache(target, sid, meta_keys[sid], count, entry)
+    return counts
+
+
+def make_remote_bg_handler(background, target):
+    """Build callbacks that check/read remote background counts inside the tmux batch SSH call."""
+    import dashboard_server_term_chat as chat
+    import dashboard_server_term_chat_norm as norm
+    import dashboard_server_term_chat_tasks as tasks
+    state = {'cached': {}, 'counts': {}, 'pending': None}
+
+    def start_run(subset):
+        opts, meta_keys, cache_in = _remote_bg_opts(subset, target, chat, norm, tasks)
+        state['pending'] = (subset, meta_keys, cache_in)
+        return norm.remote_script(opts=opts).encode('utf-8')
+
+    def on_bg(_sessions):
+        if not background:
+            return None
+        checks = tasks.eligible_task_cache_checks(background, target, norm._resolve_chat_source)
+        if checks is None:
+            return ('run', start_run(background))
+
+        def on_chk(chk_stdout):
+            stats = parse_remote_bg_stats(chk_stdout)
+            if not stats or not (background.keys() <= stats.keys()):
+                return start_run(background)
+            cached_counts, dirty = tasks.apply_task_cache_checks(
+                background, target, norm._resolve_chat_source, stats)
+            state['cached'] = cached_counts
+            if not dirty:
+                return None
+            return start_run(dirty)
+
+        return ('chk', tasks.remote_bg_check_script(checks, norm).encode('utf-8'), on_chk)
+
+    def on_trailer(trailer):
+        pending = state['pending']
+        if pending is None:
+            return
+        subset, meta_keys, cache_in = pending
+        state['pending'] = None
+        if not trailer:
+            for sid in subset:
+                tasks.drop_task_cache(sid)
+            state['counts'].update(dict.fromkeys(subset, 'Could not read remote background tasks: empty response'))
+            return
+        try:
+            state['counts'].update(_parse_remote_bg_reply(trailer, subset, target, meta_keys, cache_in, tasks))
+        except ValueError as exc:
+            for sid in subset:
+                tasks.drop_task_cache(sid)
+            state['counts'].update(dict.fromkeys(subset, f'Could not read remote background tasks: {exc}'))
+
+    def on_bg_error(msg):
+        pending = state['pending']
+        state['pending'] = None
+        if pending is not None:
+            subset = pending[0]
+        elif state['cached'] and state['cached'].keys() == background.keys():
+            return
+        else:
+            subset = background
+        for sid in subset:
+            tasks.drop_task_cache(sid)
+        state['counts'].update(dict.fromkeys(subset, f'Could not read remote background tasks: {msg}'))
+
+    def apply_to(rows):
+        if state['cached']:
+            _apply_background_counts(rows, state['cached'])
+        if state['counts']:
+            _apply_background_counts(rows, state['counts'])
+
+    return on_bg, on_trailer, on_bg_error, apply_to
+
+
+def update_background(rows, background, target=None, *, timeout=2):
+    """Read all counts after the tmux batch, with one trip to a build host."""
+    if not background:
+        return
+    import dashboard_server_term_chat as chat
+    import dashboard_server_term_chat_norm as norm
+    import dashboard_server_term_chat_tasks as tasks
+    if target:
+        opts, meta_keys, cache_in = _remote_bg_opts(background, target, chat, norm, tasks)
+        cmd = "python3 -IS - ''"
+        try:
+            run = _host._term_run_isolated_ssh(_host.term_ssh_argv(target, cmd, poll=True), timeout,
+                                               'remote background tasks', stdin=norm.remote_script(opts=opts))
+            _host._term_host_check_rc(run, None, target, 'could not read remote background tasks')
+            counts = _parse_remote_bg_reply(run.stdout, background, target, meta_keys, cache_in, tasks)
+        except (_auth.Refused, ValueError) as exc:
+            counts = dict.fromkeys(background, f'Could not read remote background tasks: {exc}')
+    else:
+        roots = chat._allowed_foreman_roots(remote=False) if any(
+            norm._resolve_chat_source(m) == 'foreman' for m in background.values()) else []
+        for meta in background.values():
+            if norm._resolve_chat_source(meta) == 'foreman' and not meta['foremanDir']:
+                meta['foremanDir'] = chat._local_resolve_foreman_dir(meta)
+        counts = tasks.background_counts(norm, background, roots)
+    _apply_background_counts(rows, counts)
 
 
 def term_status_read(fresh=False):
