@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 . "$here/../lib/portable.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export HOME=$tmp XDG_CONFIG_HOME=$tmp XDG_DATA_HOME=$tmp PATH=$tmp:$PATH
+export HOME=$tmp XDG_CONFIG_HOME=$tmp XDG_DATA_HOME=$tmp PATH=$tmp:$PATH PYTHONDONTWRITEBYTECODE=1
 unset DISPLAY WAYLAND_DISPLAY CONVEYOR_NO_NOTIFY
 cd "$tmp"
 cat > notify-send <<'SH'
@@ -200,19 +200,269 @@ set -e
 grep -q '^wake line one$' rules1.err && grep -q '^# Owner rules updated' rules1.err && grep -q '^# Owner rules B$' rules1.err \
   || { echo "wake did not include updated owner rules: $(cat rules1.err)" >&2; exit 1; }
 [ "$(cat last-wake.txt)" = "wake line one" ] || { echo "last-wake.txt included owner rules: $(cat last-wake.txt)" >&2; exit 1; }
-kill "$wsess" 2>/dev/null || :
-wait "$wsess" || :
 printf 'wake line two\n' > pending/2.wake
-sleep 60 & wsess=$! # sleep: stand-in session for second wake owner-rules check
-trap 'kill "$wsess" 2>/dev/null || :; rm -rf "$tmp"' EXIT
 set +e
 CONVEYOR_FOREMAN_SESSION_PID=$wsess CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp \
   bash "$fake_eng/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2> rules2.err
 rc=$?
 set -e
+{ read -r hpid _ < waiter.pid && kill "$hpid"; } 2>/dev/null || :
+flock -w 5 waiter.lock true || :
 kill "$wsess" 2>/dev/null || :
 wait "$wsess" || :
 trap 'rm -rf "$tmp"' EXIT
 [ "$rc" = 2 ] && grep -q '^wake line two$' rules2.err && ! grep -q 'Owner rules' rules2.err \
   || { echo "second wake repeated owner rules (rc $rc): $(cat rules2.err)" >&2; exit 1; }
 echo 'ok waiter wake delivers changed owner rules once without polluting last-wake.txt'
+
+# Bug caught (F2 / E1): a running waiter from this version reloads to the new install before delivering a wake so
+# the wake carries the new install's owner rules. (A waiter started from before this reload check existed cannot run
+# new-install code in memory on its first wake before its look timer; the next prompt or Stop delivers the new rules.)
+rm -rf pending && mkdir pending
+rm -f last-wake.txt sent-stop owner-rules-digest owner-rules.sent-* waiter.pid watchers.pid watchers.down
+old_r=1111111111111111111111111111111111111111
+new_r=2222222222222222222222222222222222222222
+for commit in "$old_r" "$new_r"; do
+  mkdir -p "$versions/$commit/conveyor/foreman"
+  cp -a "$here/." "$versions/$commit/conveyor/foreman/"
+  ln -s "$here/../lib" "$versions/$commit/conveyor/lib"
+  cp -a "$here/../pylib" "$versions/$commit/conveyor/pylib"
+  ln -s "$here/../conveyor.sh" "$versions/$commit/conveyor/conveyor.sh"
+done
+printf '# Owner rules A\n' > "$versions/$old_r/conveyor/foreman/owner-rules.md"
+printf '# Owner rules B\n' > "$versions/$new_r/conveyor/foreman/owner-rules.md"
+# Record which version ran rules-update so the test proves the new waiter delivered the wake.
+mv "$versions/$old_r/conveyor/foreman/foreman.sh" "$versions/$old_r/conveyor/foreman/foreman.real.sh"
+cat > "$versions/$old_r/conveyor/foreman/foreman.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'old\n' >> "$CONVEYOR_FOREMAN_DIR/rules-caller"
+exec bash "${BASH_SOURCE[0]%/*}/foreman.real.sh" "$@"
+SH
+chmod +x "$versions/$old_r/conveyor/foreman/foreman.sh"
+PYTHONPATH="$versions/$old_r/conveyor" python3 -S -c '
+import sys
+from pylib.foreman import common, context
+common.FHERE, common.FD, common.MARK = sys.argv[1], sys.argv[2], sys.argv[2] + "/session"
+context.record_owner_rules("s1", context.owner_rules_text())
+' "$versions/$old_r/conveyor/foreman" "$tmp"
+echo "{\"plugin\":{\"commit\":\"$old_r\"}}" > .conveyor/project.json
+mkfifo move-ready move-go
+export WATCH='[ -p move-ready ] && echo ready > move-ready && [ -p move-go ] && read -r _ < move-go && printf "wake after upgrade\n" > pending/1.wake || sleep 60' # sleep: stand-in quiet watcher if handoff restarts after pipes are removed
+sleep 60 & msess=$! # sleep: stand-in session while testing upgrade-before-deliver
+trap 'kill "$msess" 2>/dev/null || :; rm -rf "$tmp"' EXIT
+CONVEYOR_FOREMAN_SESSION_PID=$msess CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp CONVEYOR_FOREMAN_LOOK=60 \
+  bash "$versions/$old_r/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2> move.err &
+mwaiter=$!
+read -r _ < move-ready
+echo "{\"plugin\":{\"commit\":\"$new_r\"}}" > .conveyor/project.json
+echo go > move-go
+set +e
+wait "$mwaiter"
+rc=$?
+set -e
+# Stop the handoff waiter started by the test before cleaning up and moving to the next case.
+{ read -r hpid _ < waiter.pid && kill "$hpid"; } 2>/dev/null || :
+flock -w 5 waiter.lock true || :
+kill "$msess" 2>/dev/null || :
+wait "$msess" || :
+trap 'rm -rf "$tmp"' EXIT
+[ "$rc" = 2 ] && grep -q '^wake after upgrade$' move.err && grep -q '^# Owner rules B$' move.err && [ ! -e rules-caller ] \
+  || { echo "upgrade-before-deliver failed (rc $rc, caller $(cat rules-caller 2>/dev/null || true)): $(cat move.err)" >&2; exit 1; }
+rm -f move-ready move-go rules-caller
+echo 'ok running waiter moves to new install before delivering wake with new owner rules'
+
+# Bug caught (E1): a #4979 waiter already running calls rules-update without --defer; it must still emit B without
+# advancing owner-rules-digest so a Stop refusal cannot lose the update.
+rm -f owner-rules-digest
+printf '# Owner rules A\n' > "$versions/$old_r/conveyor/foreman/owner-rules.md"
+PYTHONPATH="$versions/$old_r/conveyor" python3 -S -c '
+import sys
+from pylib.foreman import common, context
+common.FHERE, common.FD, common.MARK = sys.argv[1], sys.argv[2], sys.argv[2] + "/session"
+context.record_owner_rules("s1", context.owner_rules_text())
+' "$versions/$old_r/conveyor/foreman" "$tmp"
+digest_before=$(<owner-rules-digest)
+legacy_out=$(CONVEYOR_FOREMAN_DIR="$tmp" bash "$versions/$new_r/conveyor/foreman/foreman.sh" rules-update s1)
+grep -q '^# Owner rules B$' <<<"$legacy_out" && [ "$(<owner-rules-digest)" = "$digest_before" ] \
+  || { echo "legacy #4979 rules-update did not preserve digest: out=$legacy_out digest=$(<owner-rules-digest)" >&2; exit 1; }
+echo 'ok legacy rules-update without --defer emits new rules without losing digest on refusal'
+
+# Bug caught (F4): when stop.sh refused the Stop at which waiter.sh appended rules B, the next Stop requeued the
+# original .wake without B while owner-rules-digest already recorded B.
+rm -rf pending && mkdir pending
+rm -f last-wake.txt sent-stop owner-rules-digest owner-rules.sent-* refused-stops waiter.pid watchers.pid watchers.down
+printf '{"type":"assistant","uuid":"stop-u1"}\n' > transcript.jsonl
+printf '# Owner rules A\n' > "$fake_eng/conveyor/foreman/owner-rules.md"
+PYTHONPATH="$fake_eng/conveyor" python3 -S -c '
+import sys
+from pylib.foreman import common, context
+common.FHERE, common.FD, common.MARK = sys.argv[1], sys.argv[2], sys.argv[2] + "/session"
+context.record_owner_rules("s1", context.owner_rules_text())
+' "$fake_eng/conveyor/foreman" "$tmp"
+printf '# Owner rules B\n' > "$fake_eng/conveyor/foreman/owner-rules.md"
+printf 'wake refused once\n' > pending/1.wake
+export WATCH='sleep 60' # sleep: stand-in quiet watcher while waiter delivers the wake
+sleep 60 & rsess=$! # sleep: stand-in session for Stop refusal replay check
+trap 'kill "$rsess" 2>/dev/null || :; rm -rf "$tmp"' EXIT
+set +e
+CONVEYOR_FOREMAN_SESSION_PID=$rsess CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp \
+  bash "$fake_eng/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false,"transcript_path":"'"$tmp"'/transcript.jsonl"}' > /dev/null 2> ref1.err
+rc=$?
+set -e
+[ "$rc" = 2 ] && grep -q '^wake refused once$' ref1.err && grep -q '^# Owner rules B$' ref1.err \
+  || { echo "Stop 1 did not deliver wake + rules B (rc $rc): $(cat ref1.err)" >&2; exit 1; }
+printf 'stop-u1\n' > refused-stops
+set +e
+CONVEYOR_FOREMAN_SESSION_PID=$rsess CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp \
+  bash "$fake_eng/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":true,"transcript_path":"'"$tmp"'/transcript.jsonl"}' > /dev/null 2> ref2.err
+rc=$?
+set -e
+[ "$rc" = 2 ] && grep -q '^wake refused once$' ref2.err && grep -q '^# Owner rules B$' ref2.err \
+  || { echo "Stop 2 replay after refusal lost rules B (rc $rc): $(cat ref2.err)" >&2; exit 1; }
+printf 'wake after accept\n' > pending/2.wake
+set +e
+CONVEYOR_FOREMAN_SESSION_PID=$rsess CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp \
+  bash "$fake_eng/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false,"transcript_path":"'"$tmp"'/transcript.jsonl"}' > /dev/null 2> ref3.err
+rc=$?
+set -e
+kill "$rsess" 2>/dev/null || :
+wait "$rsess" || :
+trap 'rm -rf "$tmp"' EXIT
+[ "$rc" = 2 ] && grep -q '^wake after accept$' ref3.err && ! grep -q 'Owner rules' ref3.err \
+  || { echo "Stop 3 repeated rules B after accepted Stop 2 (rc $rc): $(cat ref3.err)" >&2; exit 1; }
+{ read -r hpid _ < waiter.pid && kill "$hpid"; } 2>/dev/null || :
+flock -w 5 waiter.lock true || :
+echo 'ok Stop refusal replays owner rules update and accepted Stop commits digest once'
+
+# Bug caught (F3): waiter.sh held waiter.lock while its rules-update child blocked on claim.lock, causing
+# foreman off (which holds claim.lock and signals SIGTERM) to report that the waiter did not stop.
+rm -rf pending && mkdir pending
+rm -f last-wake.txt sent-stop owner-rules-digest owner-rules.sent-* refused-stops waiter.pid watchers.pid watchers.down
+echo s1 > session
+off_eng=$tmp/off-engine
+mkdir -p "$off_eng/conveyor/foreman"
+cp -a "$here/." "$off_eng/conveyor/foreman/"
+ln -s "$here/../lib" "$off_eng/conveyor/lib"
+cp -a "$here/../pylib" "$off_eng/conveyor/pylib"
+ln -s "$here/../conveyor.sh" "$off_eng/conveyor/conveyor.sh"
+mv "$off_eng/conveyor/foreman/foreman.sh" "$off_eng/conveyor/foreman/foreman.real.sh"
+cat > "$off_eng/conveyor/foreman/foreman.sh" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = rules-update ]; then
+  echo in-rules > "$CONVEYOR_FOREMAN_DIR/off-in-rules"
+  read -r _ < "$CONVEYOR_FOREMAN_DIR/off-go-rules"
+fi
+exec bash "${BASH_SOURCE[0]%/*}/foreman.real.sh" "$@"
+SH
+chmod +x "$off_eng/conveyor/foreman/foreman.sh"
+mkfifo off-in-rules off-go-rules off-locked
+printf 'wake during off\n' > pending/1.wake
+export WATCH='sleep 60' # sleep: stand-in quiet watcher while testing foreman off during deliver
+sleep 60 & osess=$! # sleep: stand-in session while foreman off stops waiter
+trap 'kill "$osess" 2>/dev/null || :; rm -rf "$tmp"' EXIT
+CONVEYOR_FOREMAN_SESSION_PID=$osess CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp \
+  bash "$off_eng/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2> off-w.err &
+owaiter=$!
+read -r _ < off-in-rules
+PYTHONPATH="$off_eng/conveyor" CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp python3 -S -c '
+import sys
+from pylib.foreman import common, common_claim, start
+common.init()
+orig_end = common_claim._waiter_end
+def paused_end(sid, pid, wsid):
+    with open(common.FD + "/off-locked", "w", encoding="utf-8") as f:
+        f.write("1\n")
+    return orig_end(sid, pid, wsid)
+common_claim._waiter_end = paused_end
+sys.exit(start.off())
+' > off.out 2> off.err &
+opid=$!
+read -r _ < off-locked
+# Do NOT unblock off-go-rules before foreman off finishes: TERM must stop the rules-update child immediately.
+set +e
+wait "$opid"
+off_rc=$?
+wait "$owaiter"
+set -e
+kill "$osess" 2>/dev/null || :
+wait "$osess" || :
+trap 'rm -rf "$tmp"' EXIT
+[ "$off_rc" = 0 ] && grep -q '^Foreman mode is off' off.out && ! grep -q 'did not stop' off.err \
+  || { echo "foreman off failed during rules-update (rc $off_rc): out=$(cat off.out) err=$(cat off.err)" >&2; exit 1; }
+rm -f off-in-rules off-go-rules off-locked
+echo 'ok foreman off stops waiter cleanly when running during rules-update'
+
+# Bug caught (E2): when claim.lock is temporarily held during a wake (e.g. watcher renewing a note over SSH),
+# waiter.sh must wait and deliver the new rules instead of silently dropping them; a failed --commit must keep the
+# record as owner-rules.confirmed-* for the next Stop to retry.
+rm -rf pending && mkdir pending
+rm -f last-wake.txt sent-stop owner-rules-digest owner-rules.sent-* owner-rules.confirmed-* refused-stops waiter.pid watchers.pid watchers.down
+echo s1 > session
+lock_eng=$tmp/lock-engine
+mkdir -p "$lock_eng/conveyor/foreman"
+cp -a "$here/." "$lock_eng/conveyor/foreman/"
+ln -s "$here/../lib" "$lock_eng/conveyor/lib"
+cp -a "$here/../pylib" "$lock_eng/conveyor/pylib"
+ln -s "$here/../conveyor.sh" "$lock_eng/conveyor/conveyor.sh"
+printf '# Owner rules A\n' > "$lock_eng/conveyor/foreman/owner-rules.md"
+PYTHONPATH="$lock_eng/conveyor" python3 -S -c '
+import sys
+from pylib.foreman import common, context
+common.FHERE, common.FD, common.MARK = sys.argv[1], sys.argv[2], sys.argv[2] + "/session"
+context.record_owner_rules("s1", context.owner_rules_text())
+' "$lock_eng/conveyor/foreman" "$tmp"
+printf '# Owner rules B\n' > "$lock_eng/conveyor/foreman/owner-rules.md"
+mv "$lock_eng/conveyor/foreman/foreman.sh" "$lock_eng/conveyor/foreman/foreman.real.sh"
+cat > "$lock_eng/conveyor/foreman/foreman.sh" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = rules-update ] && [ "${2:-}" = s1 ] && [ -p "$CONVEYOR_FOREMAN_DIR/lock-in-rules" ]; then
+  echo in > "$CONVEYOR_FOREMAN_DIR/lock-in-rules"
+fi
+if [ "${1:-}" = rules-update ] && [ "${2:-}" = --commit ] && [ -e "$CONVEYOR_FOREMAN_DIR/fail-commit-once" ]; then
+  rm -f "$CONVEYOR_FOREMAN_DIR/fail-commit-once"
+  echo "simulated commit failure" >&2
+  exit 1
+fi
+exec bash "${BASH_SOURCE[0]%/*}/foreman.real.sh" "$@"
+SH
+chmod +x "$lock_eng/conveyor/foreman/foreman.sh"
+mkfifo lock-in-rules
+printf 'wake under lock\n' > pending/1.wake
+export WATCH='sleep 60' # sleep: stand-in quiet watcher while waiter waits for claim.lock
+sleep 60 & lsess=$! # sleep: stand-in session for claim.lock contention wake check
+trap 'kill "$lsess" 2>/dev/null || :; rm -rf "$tmp"' EXIT
+exec 6>>claim.lock
+flock -x 6
+CONVEYOR_FOREMAN_SESSION_PID=$lsess CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp \
+  bash "$lock_eng/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2> lock1.err &
+lwaiter=$!
+read -r _ < lock-in-rules
+rm -f lock-in-rules
+flock -u 6
+exec 6>&-
+set +e
+wait "$lwaiter"
+rc=$?
+set -e
+{ read -r hpid _ < waiter.pid && kill "$hpid"; } 2>/dev/null || :
+flock -w 5 waiter.lock true || :
+[ "$rc" = 2 ] && grep -q '^wake under lock$' lock1.err && grep -q '^# Owner rules B$' lock1.err \
+  || { echo "wake under claim.lock dropped owner rules (rc $rc): $(cat lock1.err)" >&2; exit 1; }
+# Fail --commit once: waiter keeps owner-rules.confirmed-*, and deliver() resolves it without resending B.
+touch fail-commit-once
+printf 'wake retry commit 1\n' > pending/2.wake
+set +e
+CONVEYOR_FOREMAN_SESSION_PID=$lsess CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp \
+  bash "$lock_eng/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2> lock2.err
+rc=$?
+set -e
+{ read -r hpid _ < waiter.pid && kill "$hpid"; } 2>/dev/null || :
+flock -w 5 waiter.lock true || :
+kill "$lsess" 2>/dev/null || :
+wait "$lsess" || :
+trap 'rm -rf "$tmp"' EXIT
+[ "$rc" = 2 ] && grep -q '^wake retry commit 1$' lock2.err && ! grep -q 'Owner rules' lock2.err \
+  && ! [ -e "owner-rules.confirmed-s1.$lsess" ] && ! [ -e "owner-rules.sent-s1.$lsess" ] \
+  && [ "$(<owner-rules-digest)" = "s1 $(PYTHONPATH="$lock_eng/conveyor" python3 -S -c 'import sys; from pylib.foreman import common, context; common.FHERE=sys.argv[1]; print(context.owner_rules_digest(context.owner_rules_text()))' "$lock_eng/conveyor/foreman")" ] \
+  || { echo "failed --commit was not preserved and resolved (rc $rc): err=$(cat lock2.err) files=$(ls owner-rules.* 2>/dev/null)" >&2; exit 1; }
+echo 'ok waiter waits for claim.lock and resolves failed --commit without resending rules'

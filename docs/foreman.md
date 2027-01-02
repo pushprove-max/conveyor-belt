@@ -356,9 +356,14 @@ commit whose `owner-rules.md` text differs from the text the session last got, t
 the next prompt (`foreman.sh words`) or automatic wake (`waiter.sh` for Claude, Codex and OpenCode, and reactive
 `PreInvocation` for Antigravity), with a first line saying they replace the earlier ones. The check and write run under
 `claim.lock` and store the digest in `owner-rules-digest` beside the session mark, so concurrent prompts or wakes send
-the change once. With no change, nothing extra is printed. A session started before digest tracking wrote no entry
-for its ID, so the first check records the current digest without sending a replacement; an embedded start that could
-not fit `owner-rules.md` writes `pending` so the next prompt or wake delivers it. If `owner-rules.md` is missing,
+the change once. With no change, nothing extra is printed. A session with no digest entry for its ID (for example,
+started before digest tracking) receives the current rules once and saves the digest; an embedded start that could not
+fit `owner-rules.md` keeps a matching digest for the same session and otherwise writes `pending` so the next prompt or
+wake delivers it. A Claude wake saves the new digest once the next Stop or prompt confirms the wake was not refused; a failed commit
+keeps its pending record for retry. The wake check waits on `claim.lock` in a stoppable child so stopping the Foreman
+is not delayed, and a lock or read failure prints a warning instead of dropping the update. A running waiter reloads
+to the new commit before sending a wake; an older waiter started before that reload check can still send one wake
+without the new rules until the next prompt or the next Stop starts the new waiter. If `owner-rules.md` is missing,
 unreadable, or empty, Conveyor prints a warning and logs the error without saving a digest. A terminal Foreman reads
 the current rules on every turn.
 

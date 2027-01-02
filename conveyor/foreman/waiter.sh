@@ -351,8 +351,22 @@ rm -f "$FD/waiter.ending"
 if [ "$MODE" = --start ]; then trap - EXIT; lockfree; else exec 9>&-; fi
 foreman "$SID" || exit 0
 [ ! -f "$LOG" ] || [ "$(wc -l < "$LOG")" -le 400 ] ||{ tail -n 200 "$LOG" > "$LOG.new" && mv "$LOG.new" "$LOG"; } 2>/dev/null
-why='' sp='' ACK=''
-trap 'rm -f "$ACK"; log "ended: ${why:-it stopped for no known reason}"' EXIT
+why='' sp='' rpid='' ACK='' RMETA='' ROUT='' RERR=''
+trap 'rm -f "$ACK" "$RMETA" "$ROUT" "$RERR"; log "ended: ${why:-it stopped for no known reason}"' EXIT
+# run_killable <outf> <errf> <cmd> [args...]: runs in its own group with fd 7/9 closed so onterm stops it at once
+# instead of deferring TERM while a child waits on claim.lock.
+run_killable() {
+  local outf=$1 errf=$2 rc=0 got=''
+  shift 2
+  trap 'got=1' TERM HUP INT
+  p_execsid "$@" >"$outf" 2>"$errf" 7>&- 9>&- &
+  rpid=$!
+  trap onterm TERM HUP INT
+  [ -z "$got" ] || onterm
+  wait "$rpid" 2>/dev/null || rc=$?
+  rpid=''
+  return "$rc"
+}
 ACK=$(mktemp "$FD/ack.XXXXXX") || { why='no temporary file could be made'; exit 0; }
 # deliver: 0 when anything pending went to stderr while the session's process was alive. What it relays leaves
 # pending only then: a wake relayed to an ended process, or one stderr would not take, waits for the next stop. It is
@@ -376,34 +390,48 @@ deliver() {
   live
   pending_check
   local text; text=$(exec 7>&-; pending_run "$ACK" "$CHECKED") || return 1
-  local fhere=$FHERE new_c rules_upd='' rules_rc=0 rerr='' out=$text
-  if [ -z "$terminal" ] && [ -n "$SID" ]; then
-    if new_c=$(exec 7>&-; moved); then fhere=$VERSIONS/$new_c/conveyor/foreman; fi
-    if [ -f "$fhere/foreman.sh" ]; then
-      rerr=$(mktemp "$FD/rules.err.XXXXXX") || rerr=''
-      if [ -n "$rerr" ]; then
-        rules_upd=$(exec 7>&-; CONVEYOR_FOREMAN_DIR="$FD" bash "$fhere/foreman.sh" rules-update "$SID" 2>"$rerr") || rules_rc=$?
-        if [ "$rules_rc" -ne 0 ]; then
-          log "could not check owner rules update (exit $rules_rc): $(tr '\n' ' ' < "$rerr")"
-          rules_upd=''
-        fi
-        rm -f "$rerr"
-      else
-        log "could not check owner rules update: no temporary file could be made"
-      fi
-    fi
-  fi
-  [ -z "$rules_upd" ] || out+=$'\n\n'"$rules_upd"
+  local fhere=$FHERE new_c rules_upd='' rules_rc=0 out=$text
   # k: the stop sent-stop names, the turn the wake opens follows it: this stop's KEY, or for another hook (the
   # session's start) the transcript's last reply now, empty before the session's first one.
   local k=$KEY; [ -n "$k" ] || k=$(exec 7>&-; stop_key "$TPATH")
+  RMETA='' ROUT='' RERR=''
+  if [ -z "$terminal" ] && [ -n "$SID" ]; then
+    if new_c=$(exec 7>&-; moved); then fhere=$VERSIONS/$new_c/conveyor/foreman; fi
+    if [ -f "$fhere/foreman.sh" ]; then
+      ROUT=$(mktemp "$FD/rules.out.XXXXXX") || ROUT=''
+      RERR=$(mktemp "$FD/rules.err.XXXXXX") || RERR=''
+      RMETA=$(mktemp "$FD/owner-rules.pending.XXXXXX") || RMETA=''
+      if [ -n "$ROUT" ] && [ -n "$RERR" ] && [ -n "$RMETA" ]; then
+        # Defer digest commit until stderr accepts the wake and the next Stop or prompt confirms it was not refused.
+        run_killable "$ROUT" "$RERR" env CONVEYOR_FOREMAN_DIR="$FD" bash "$fhere/foreman.sh" \
+          rules-update "$SID" --defer "${RMETA##*/}" --stop "$k" --wait || rules_rc=$?
+        rules_upd=$(<"$ROUT")
+        if [ "$rules_rc" -ne 0 ]; then
+          local rmsg; rmsg=$(tr '\n' ' ' < "$RERR")
+          log "could not check owner rules update (exit $rules_rc): $rmsg"
+          [ -n "$rules_upd" ] || rules_upd="# WARNING: could not check owner rules update (exit $rules_rc): ${rmsg:-unknown error}"
+          rm -f "$RMETA"; RMETA=''
+        fi
+      else
+        log "could not check owner rules update: no temporary file could be made"
+        rules_upd="# WARNING: could not check owner rules update: no temporary file could be made"
+        rm -f "$RMETA"; RMETA=''
+      fi
+      rm -f "$ROUT" "$RERR"; ROUT='' RERR=''
+    fi
+  fi
+  [ -z "$rules_upd" ] || out+=$'\n\n'"$rules_upd"
   trap '' TERM HUP INT PIPE
-  printf '%s\n' "$out" >&2 || { why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending, and the waiter its restarter starts relays it at the next stop"; stop_all; reviver; exit 0; }
+  printf '%s\n' "$out" >&2 || { [ -z "$RMETA" ] || { rm -f "$RMETA"; RMETA=''; }; why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending, and the waiter its restarter starts relays it at the next stop"; stop_all; reviver; exit 0; }
   trap - PIPE
   live
   printf '%s\n' "$text" > "$FD/last-wake.txt"
   printf '%s\n' "$k" > "$FD/sent-stop"
   while IFS= read -r f; do mv -f "$f" "$f.sent-$SID.$CONVEYOR_FOREMAN_SESSION_PID"; done < "$ACK"
+  if [ -n "$RMETA" ]; then
+    if [ -s "$RMETA" ]; then mv -f "$RMETA" "$FD/owner-rules.sent-$SID.$CONVEYOR_FOREMAN_SESSION_PID"; else rm -f "$RMETA"; fi
+    RMETA=''
+  fi
   # Claude resumes on exit 2. The other CLIs can still refuse the relay's prompt.
   if [ -z "${CONVEYOR_INTERACTIVE_CLI:-}" ] && [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ]; then
     timeout -k 1 2 bash "$FHERE/../../hooks/term-state.sh" claude UserPromptSubmit <<<"$IN" >/dev/null 2>&1 7>&- || true
@@ -414,8 +442,9 @@ declare -A CMD=() PID=() TRIES=() RETRY=()
 # stop_all: every watcher's process group is gone before it returns (TERM, then KILL after 5 s), so the waiter frees
 # waiter.lock, which a claim waits on, only once no watcher of its runs: two Foremen never run the same watchers.
 stop_all() {
-  stop_groups "${PID[@]}"
-  wait "${PID[@]}" 2>/dev/null; rm -f "$ACK" "$FD/watchers.pid"
+  stop_groups "${PID[@]}" ${rpid:+"$rpid"}
+  [ -z "${rpid:-}" ] || { wait "$rpid" 2>/dev/null; rpid=''; }
+  wait "${PID[@]}" 2>/dev/null; rm -f "$ACK" "$RMETA" "$ROUT" "$RERR" "$FD/watchers.pid"
 }
 # Interactive Antigravity's lease survives a worker restart.
 # Otherwise the waiter stops its watchers and exits, freeing the lock without relaying a wake.
@@ -449,15 +478,36 @@ if [ -z "$MODE" ] && [ -n "$AFTER" ]; then
     # refused-stops: the stops a hook refused (stop.sh: pylib/foreman/common.py refused_put), one stop_key a line.
     [ -z "$sent" ] || ! grep -qxF -- "$sent" "$FD/refused-stops" 2>/dev/null || lost=true
   fi
+  sent_drop() { # <to>: 0 when the wake or owner-rules update sent to <to> reached the session
+    if [ "$lost" = false ] && [ "$1" = "$SID.$CONVEYOR_FOREMAN_SESSION_PID" ]; then return 0
+    elif [ "$lost" = false ] && [ -n "$SID" ] && [[ $1 == "$SID".* ]]; then
+      [ -n "$opened" ] || { opened=false; wake_opened "$TPATH" "$sent" "$(head -n 1 "$FD/last-wake.txt" 2>/dev/null)" 7>&- && opened=true; }
+      [ "$opened" = false ] || return 0
+    fi
+    return 1
+  }
   for f in "$PENDING"/*.wake.sent-*; do
     [ -f "$f" ] || continue
-    to=${f##*.sent-} keep=true
-    if [ "$lost" = false ] && [ "$to" = "$SID.$CONVEYOR_FOREMAN_SESSION_PID" ]; then keep=false
-    elif [ "$lost" = false ] && [ -n "$SID" ] && [[ $to == "$SID".* ]]; then
-      [ -n "$opened" ] || { opened=false; wake_opened "$TPATH" "$sent" "$(head -n 1 "$FD/last-wake.txt" 2>/dev/null)" 7>&- && opened=true; }
-      [ "$opened" = false ] || keep=false
+    if sent_drop "${f##*.sent-}"; then rm -f "$f"; else mv -f "$f" "${f%.sent-*}"; fi
+  done
+  for f in "$FD"/owner-rules.sent-* "$FD"/owner-rules.confirmed-*; do
+    [ -f "$f" ] || continue
+    case ${f##*/} in
+      owner-rules.sent-*)
+        if ! sent_drop "${f##*.sent-}"; then rm -f "$f"; continue; fi ;;
+    esac
+    if [ -f "$FHERE/foreman.sh" ]; then
+      RERR=$(mktemp "$FD/rules.err.XXXXXX") || RERR=''
+      if run_killable /dev/null "${RERR:-/dev/null}" env CONVEYOR_FOREMAN_DIR="$FD" bash "$FHERE/foreman.sh" rules-update --commit "${f##*/}" --wait; then
+        rm -f "$f"
+      else
+        log "could not commit owner rules digest (${f##*/}): $([ -n "$RERR" ] && tr '\n' ' ' < "$RERR" 2>/dev/null)"
+        case ${f##*/} in
+          owner-rules.sent-*) mv -f "$f" "$FD/owner-rules.confirmed-${f##*.sent-}" 2>/dev/null || : ;;
+        esac
+      fi
+      [ -z "$RERR" ] || { rm -f "$RERR"; RERR=''; }
     fi
-    if [ "$keep" = true ]; then mv -f "$f" "${f%.sent-*}"; else rm -f "$f"; fi
   done
 fi
 notify_pending() {
@@ -578,6 +628,24 @@ if [ -n "$terminal" ]; then
   trap onterm PIPE
   printf 'listening\n' || onterm
 fi
+# The install moved: the watchers stop, and the waiter of the new install takes this one's place (its exec 7>>
+# closes this waiter.lock, so its flock takes it; a held one keeps its fd 7), with this one's renew time.
+maybe_move() {
+  local new
+  new=$(moved "$terminal") || return 1
+  if [ -n "$terminal" ]; then
+    # Keep this install pinned until the terminal saves the active call and closes its pipe.
+    printf 'reload %s\n' "$new" || onterm
+    read -r _ || :
+    why="moves to the install $new"
+    stop_all
+    exit 0
+  fi
+  stop_all; log "moves to the install $new"; trap - EXIT; reviver
+  CONVEYOR_FOREMAN_END=$end CONVEYOR_FOREMAN_STOP=$KEY exec bash "$VERSIONS/$new/conveyor/foreman/waiter.sh" $MODE \
+    <<<"$(jq -cn --arg s "$SID" --arg t "$TPATH" --arg a "$AFTER" \
+      '{session_id: $s} + (if $t == "" then {} else {transcript_path: $t} end) + (if $a == "" then {} else {stop_hook_active: ($a == "true")} end)')"
+}
 delivery=missing
 while :; do
   now=$(now_epoch)
@@ -587,7 +655,10 @@ while :; do
   if [ -z "$terminal" ] && pitfalls_due "$now"; then
     if echo 'Pitfalls: weekly pitfalls check is due. When your state has no pitfalls item or one over 7 days old, run foreman.sh procedures "Findings that repeat" and follow it; else no action needed. Reply: Idle' | pending_put; then
       printf '%s\n' "$now" > "$FD/pitfalls.at.$$" && mv -f "$FD/pitfalls.at.$$" "$FD/pitfalls.at" 2>/dev/null || :
-      if [ "$MODE" != --held ] && deliver; then why="$why (weekly pitfalls)"; stop_all; handoff; exit 2; fi
+      if [ "$MODE" != --held ]; then
+        maybe_move || :
+        if deliver; then why="$why (weekly pitfalls)"; stop_all; handoff; exit 2; fi
+      fi
     fi
   fi
   if [ "$MODE" = --held ]; then
@@ -598,25 +669,14 @@ while :; do
     left=$look
   elif [ "$left" -le 0 ]; then
     echo "Renew: $((renew / 3600)) hours with nothing to report. When your state has no pitfalls item or one over 7 days old, run foreman.sh procedures \"Findings that repeat\" and follow it; else no action needed. Reply: Idle" | pending_put
+    maybe_move || :
     deliver; why="$why (the renew)"; stop_all; handoff; exit 2
   fi
   sleep "$(( left < look ? left : look ))" 7>&- & sp=$!
   ended=''; wait -n -p ended "${PID[@]}" "$sp"; st=$?; kill "$sp" 2>/dev/null
+  # Move to a newer install before delivering so the new waiter sends the wake with its own owner rules and logic.
+  maybe_move || :
   [ "$MODE" = --held ] || ! deliver || { stop_all; handoff; exit 2; }
-  # The install moved: the watchers stop, and the waiter of the new install takes this one's place (its exec 7>>
-  # closes this waiter.lock, so its flock takes it; a held one keeps its fd 7), with this one's renew time.
-  if new=$(moved "$terminal"); then
-    if [ -n "$terminal" ]; then
-      # Keep this install pinned until the terminal saves the active call and closes its pipe.
-      printf 'reload %s\n' "$new" || onterm
-      read -r _ || :
-      why="moves to the install $new"
-      stop_all
-      exit 0
-    fi
-    stop_all; log "moves to the install $new"; trap - EXIT; reviver
-    CONVEYOR_FOREMAN_END=$end CONVEYOR_FOREMAN_STOP=$KEY exec bash "$VERSIONS/$new/conveyor/foreman/waiter.sh" $MODE <<<"$(jq -cn --arg s "$SID" --arg t "$TPATH" '{session_id: $s} + if $t == "" then {} else {transcript_path: $t} end')"
-  fi
   # The install it runs from is gone, with no other to move to: its watchers cannot be started again from it, so it
   # never runs on with one missing. One wake, then it ends; no handoff, as its own waiter.sh is gone too.
   if [ -n "$FROM" ] && [ ! -f "$SELF" ]; then
@@ -650,7 +710,7 @@ while :; do
       start "$w"
       continue
     fi
-    if [ "$ws" = 0 ]; then ! deliver || { stop_all; handoff; exit 2; }; fi
+    if [ "$ws" = 0 ]; then maybe_move || :; ! deliver || { stop_all; handoff; exit 2; }; fi
     if [ "$ws" = 0 ] && [ "$PENDING_DROPPED" -gt 0 ]; then PENDING_DROPPED=$((PENDING_DROPPED - 1)); sleep "$pause" 7>&-; start "$w"; continue; fi
     now=$(date +%s); kept=()
     for t in ${TRIES[$w]:-}; do [ $((now - t)) -ge 3600 ] || kept+=("$t"); done
@@ -665,6 +725,7 @@ while :; do
       fi
       echo "WATCHER DOWN: $w exited with nothing to report 4 times in an hour; it is not started again until the next stop" | pending_put
       if [ "$MODE" = --held ]; then unset 'PID[$w]'; echo "$w" >> "$FD/watchers.down"; log "$w is down until the next stop"; continue; fi
+      maybe_move || :
       deliver; why="$why (WATCHER DOWN: $w)"; stop_all; handoff "$w"; exit 2
     fi
     TRIES[$w]="${kept[*]} $now"

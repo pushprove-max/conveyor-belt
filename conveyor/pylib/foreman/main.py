@@ -150,7 +150,7 @@ from . import (
 )
 
 USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--model <name>] [--effort <name>] [--new] [<claude argument>...] | login --cli <name> | claim <session id> | ask <repo> <command> "
-         "[<argument>...] | note <card> [--ask | --answer] <text> [--options <file>] | off [session id] | start | rules | rules-update <session id> | state | words | live | "
+         "[<argument>...] | note <card> [--ask | --answer] <text> [--options <file>] | off [session id] | start | rules | rules-update <session id> [--defer <name>] [--stop <key>] [--wait] | --commit <name> [--wait] | state | words | live | "
          "filing | filed | procedures [\"<section>\"] | plan-drop <plan file>")
 HOOKS = ("start", "rules", "state", "words", "filing", "filed")
 
@@ -913,8 +913,8 @@ def _usage(argv):
     if cmd == "plan-drop" and len(argv) != 2:
         _err("usage: foreman.sh plan-drop <plan file>")
         return 2
-    if cmd == "rules-update" and (len(argv) != 2 or not step.valid_id(argv[1])):
-        _err("usage: foreman.sh rules-update <session id>")
+    if cmd == "rules-update" and context.rules_update_args(argv[1:]) is None:
+        _err("usage: foreman.sh rules-update <session id> [--defer <name>] [--stop <key>] [--wait] | --commit <name> [--wait]")
         return 2
     if cmd not in ("claim", "ask", "setup", "launch", "start", "rules", "rules-update", "state", "words", "live",
                    "filing", "filed", "off", "procedures", "plan-drop"):
@@ -966,7 +966,8 @@ def main(argv):
         run.RULES_APART = "--rules-apart" in argv[1:]
         run.STATE_APART = "--state-apart" in argv[1:]
     with_args = {"claim": lambda a: start.claim_cmd(a[0], observed=a[1] if len(a) > 1 else None),
-                 "wait": _native, "native": _native, "rules-update": lambda a: context.rules_update_cmd(a[0]),
+                 "wait": _native, "native": _native,
+                 "rules-update": context.rules_update_main,
                  "off": lambda a: start.off(*a), "ask": ask_cmd, "live": _live, "setup": setup,
                  "launch": launch, "login": login_cmd, "procedures": procedures, "plan-drop": filing_plan.drop}
     if cmd in with_args:

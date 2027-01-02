@@ -364,6 +364,7 @@ class DeliveryNative(Interactive):
         with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"), mock.patch.object(native.time, "time") as clock:
             clock.return_value = 100
             self.assertEqual(common_claim.claim("s1"), 0)
+            self.assertTrue(context.record_owner_rules("s1", context.owner_rules_text()))
             Path(common.FD, "delivery.json").unlink()
             self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "stale"}), reactive=True), (0, ""))
             self.assertIsNone(native.current("s1"))
@@ -405,8 +406,9 @@ class DeliveryNative(Interactive):
                 mock.patch.object(native.time, "time") as clock:
             clock.return_value = 100
             self.assertEqual(common_claim.claim("s1"), 0)
+            self.assertTrue(context.record_owner_rules("s1", context.owner_rules_text()))
             self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "first"}))[0], 0)
-            # Seed the digest on unchanged text, then update owner-rules.md to B.
+            # Unchanged text prints nothing, then update owner-rules.md to B.
             self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "first"}), reactive=True), (0, ""))
             rules_path.write_text("# Owner rules B\n", encoding="utf-8")
             rc, out = self._native("PreInvocation", json.dumps({"prompt": "first"}), reactive=True)
