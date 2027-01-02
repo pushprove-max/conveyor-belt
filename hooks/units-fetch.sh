@@ -463,13 +463,13 @@ view='def win: if type == "object" then del(.costly) | if (.prev | type) == "obj
   | if (.pushedCards | type) == "array" then .pushedCards |= map(select(type == "object" and $lp != null
       and ((($lp.number | type) == "number" and .pr == $lp.number) or (.card as $c | any($lp.carried | arrays | .[]; . == $c)))) | {card, pr}) else . end
   | reduce ("declined", "declinedRest") as $k (.; if (.[$k] | type) == "array" then .[$k] |= map(select(type == "object" and .by == "judge") | {id, by, time}) else . end)'
-# Every record's snapshot is cut in one jq run: the records go to it as <repo> US <snapshot, empty when it failed> US <origin URL> US <optional GHES repoUrl> RS
+# Every record's snapshot is cut in one jq run: the records go to it as <repo> US <snapshot, empty when it failed> US <origin URL> US <optional resolved repoUrl> RS
 # (control characters that JSON text never holds), and it prints <repo> <its cut snapshot> a line, with repoUrl set from origin
 # when the snapshot omits it (for remote CI commit links without a run URL or landing PR). The cut runs in a
 # bash that has taken the engine's PATH (p_path in conveyor/lib/portable.sh): on macOS the jq the engine needs is
 # Homebrew's, and an ssh command's PATH has no Homebrew folder.
 # shellcheck disable=SC2016 # $1/$2 expand on the target host inside bash -c (remote over rssh, or local when remote=0)
-rurl_snip='HERE=$1 MAIN=$2; u=$(git -C "$MAIN" remote get-url origin 2>/dev/null | tr -d "\000-\037") || u=""; printf "%s\037" "$u"; ( . "$HERE/lib/portable.sh" >/dev/null 2>&1 && p_path; . "$HERE/lib/packread.sh" >/dev/null 2>&1 && . "$HERE/lib/ghremote.sh" >/dev/null 2>&1 && h=$(ghpackhost) && [ "$h" != github.com ] && p=$(ghparse "$u" "$h") && [ -n "$p" ] && printf "https://%s" "$(printf "%s" "$p" | tr "\t" "/")" ); :'
+rurl_snip='HERE=$1 MAIN=$2; u=$(git -C "$MAIN" remote get-url origin 2>/dev/null | tr -d "\000-\037") || u=""; printf "%s\037" "$u"; ( . "$HERE/lib/portable.sh" >/dev/null 2>&1 && p_path; { [ ! -f "$MAIN/.conveyor/project.json" ] || . "$HERE/lib/packread.sh" >/dev/null 2>&1; } && . "$HERE/lib/ghremote.sh" >/dev/null 2>&1 && p=$(ghparse "$u") && [ -n "$p" ] && printf "https://%s" "$(printf "%s" "$p" | tr "\t" "/")" ); :'
 pass="$GHSLUGJQ"'split("\u001e")[:-1][] | split("\u001f") | (((.[3] // "") | if test("^https://") then . else null end) // ((.[2] // "") | ghurl)) as $ru | "\(.[0])\t\(.[1] // "" | try (fromjson | '"$view"' | if (.repoUrl // "") == "" and $ru != null then .repoUrl = $ru else . end | tojson) catch "null")"'
 cutc='. "$1" && p_path && jq -R -r -s --arg ghre "$3" "$2"'
 cmd=$(jq -j --arg e "$engine/conveyor/conveyor.sh" --arg ed "$engine/conveyor" --arg l "$engine/conveyor/lib/portable.sh" --arg rs "$rurl_snip" --arg v "$pass" --arg g "$GHURLRE" --arg c "$cutc" '$ARGS.positional as $f

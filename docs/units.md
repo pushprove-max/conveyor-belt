@@ -598,7 +598,8 @@ NEEDS YOU
   check status, the note "GitHub blocks this only if the check is required there.", and a run or commit checks link
   when available. `[ Merge the pull request ]` stays available.
   With no open pull request, a remote checks row shows when checks after a push are pending, failed, missing, or
-  unavailable, with a link when available.
+  unavailable, with a link when available. For a GitHub Enterprise repository without `tracker.host` in its pack,
+  direct SSH fetch reads `GH_HOST` from the build host to build that commit link.
   Then `release <version>` with `[ Release without tests ]`, while the project's last release run is not released,
   its version is higher than the newest tag and its release step does not run. It does not show while the ended run
   still holds the release lock as it cleans up.

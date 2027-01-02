@@ -252,7 +252,9 @@ same 'capabilities refuses extra arguments' \
 R4=$T/rec4 R4H=$T/home4 R4E=$T/eng4 R4W=$T/ws4
 mkdir -p "$R4/conveyor" "$R4H/.config/conveyor" "$R4E/conveyor" "$R4W"
 ln -s "$DIR/../conveyor/lib" "$R4E/conveyor/lib"
-ln -s "$DIR/../conveyor/pack.schema.json" "$R4E/conveyor/pack.schema.json"
+ln -s "$DIR/../conveyor/schema" "$R4E/conveyor/schema"
+ln -s "$DIR/../conveyor/jq" "$R4E/conveyor/jq"
+ln -s "$DIR/../conveyor/pylib" "$R4E/conveyor/pylib"
 git -C "$R4" init -q && git -C "$R4" remote add origin git@github.com:example/remote-app.git
 cat > "$R4E/conveyor/conveyor.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -265,10 +267,31 @@ mkdir -p "$R4G/.conveyor"
 jq '.tracker = {type: "github", host: "git.corp.example"}' "$DIR/../.conveyor/project.json" > "$R4G/.conveyor/project.json"
 git -C "$R4G" init -q && git -C "$R4G" remote add origin git@git.corp.example:team/ghes-app.git
 jq -n --arg e "$R4E" --arg r "$R4" --arg g "$R4G" '{host: "lab", ssh: "lab", main: $e, records: [{repo: "r4", main: $r}, {repo: "r4g", main: $g}]}' > "$R4H/.config/conveyor/host.json"
-r4_out=$(cd "$R4W" && HOME=$R4H XDG_CONFIG_HOME=$R4H/.config XDG_CACHE_HOME=$R4H/.cache PATH=$M/bin:$PATH bash "$FETCH" 2>&1)
+r4_out=$(cd "$R4W" && env -u GH_HOST HOME=$R4H XDG_CONFIG_HOME=$R4H/.config XDG_CACHE_HOME=$R4H/.cache PATH=$M/bin:$PATH bash "$FETCH" 2>&1)
 r4_url=$(awk -F'\t' '$1 == "r4" { print $2 }' <<<"$r4_out" | jq -r '.repoUrl // ""')
 r4g_url=$(awk -F'\t' '$1 == "r4g" { print $2 }' <<<"$r4_out" | jq -r '.repoUrl // ""')
 same 'direct SSH fetch sets repoUrl from origin for github.com and custom tracker.host' \
   "$(printf 'https://github.com/example/remote-app\nhttps://git.corp.example/team/ghes-app')" \
   "$(printf '%s\n%s' "$r4_url" "$r4g_url")" fetch-ssh-repourl
+# Bug it catches (#4895 F1): direct SSH fetch gated ghparse on ghpackhost (which ignores GH_HOST) and sourced
+# packread.sh unconditionally (blocking GH_HOST when no pack exists), losing commit links when only the build host
+# sets GH_HOST; non-GitHub tracker.type packs must still not leak GH_HOST.
+R4E_NOPACK=$T/rec4e R4E_PACK=$T/rec4ep R4E_GL=$T/rec4gl
+mkdir -p "$R4E_NOPACK" "$R4E_PACK/.conveyor" "$R4E_GL/.conveyor" "$T/ghbin"
+git -C "$R4E_NOPACK" init -q && git -C "$R4E_NOPACK" remote add origin git@git.corp.example:team/ghes-env.git
+jq 'del(.tracker)' "$DIR/../.conveyor/project.json" > "$R4E_PACK/.conveyor/project.json"
+git -C "$R4E_PACK" init -q && git -C "$R4E_PACK" remote add origin git@git.corp.example:team/ghes-pack.git
+jq '.tracker = {type: "gitlab", host: "gitlab.example.com", repo: "team/gitlab-app"}' "$DIR/../.conveyor/project.json" > "$R4E_GL/.conveyor/project.json"
+git -C "$R4E_GL" init -q && git -C "$R4E_GL" remote add origin git@git.corp.example:team/gitlab-app.git
+printf '%s\n' '#!/usr/bin/env bash' 'while [ "$1" = -o ]; do shift 2; done' '[ "$1" != -O ] || exit 255' \
+  'GH_HOST=git.corp.example sh -c "$2"' > "$T/ghbin/ssh" && chmod +x "$T/ghbin/ssh"
+jq -n --arg e "$R4E" --arg n "$R4E_NOPACK" --arg p "$R4E_PACK" --arg l "$R4E_GL" \
+  '{host: "lab", ssh: "lab", main: $e, records: [{repo: "r4e", main: $n}, {repo: "r4ep", main: $p}, {repo: "r4gl", main: $l}]}' > "$R4H/.config/conveyor/host.json"
+r4e_out=$(cd "$R4W" && env -u GH_HOST HOME=$R4H XDG_CONFIG_HOME=$R4H/.config XDG_CACHE_HOME=$R4H/.cache PATH=$T/ghbin:$M/bin:$PATH bash "$FETCH" 2>&1)
+r4e_url=$(awk -F'\t' '$1 == "r4e" { print $2 }' <<<"$r4e_out" | jq -r '.repoUrl // ""')
+r4ep_url=$(awk -F'\t' '$1 == "r4ep" { print $2 }' <<<"$r4e_out" | jq -r '.repoUrl // ""')
+r4gl_url=$(awk -F'\t' '$1 == "r4gl" { print $2 }' <<<"$r4e_out" | jq -r '.repoUrl // ""')
+same 'direct SSH fetch uses build host GH_HOST when tracker.host is unset and ignores it for non-GitHub packs' \
+  "$(printf 'https://git.corp.example/team/ghes-env\nhttps://git.corp.example/team/ghes-pack\n')" \
+  "$(printf '%s\n%s\n%s' "$r4e_url" "$r4ep_url" "$r4gl_url")" fetch-ssh-repourl-gh-host
 [ "$fails" = 0 ]
