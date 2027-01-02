@@ -8,7 +8,7 @@ from pathlib import Path
 
 literal = re.compile(r'''/\*.*?\*/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"''', re.S)
 transition = re.compile(r'(?:^|[;{}])\s*(transition)\s*:([^;{}]*)', re.I)
-costly = re.compile(r'(?<![\w-])(background|border-color|box-shadow|width|height|color)(?![\w-])', re.I)
+costly = re.compile(r'(?<![\w-])(all|background|border-color|box-shadow|width|height|color)(?![\w-])', re.I)
 
 
 def check(path):
