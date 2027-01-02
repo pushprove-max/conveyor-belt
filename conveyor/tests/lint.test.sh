@@ -13,22 +13,42 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/lint.sh"
 
-# Bugs: a missing tool counts as a pass or as an error; a failed run counts as a pass or as findings (a bare 127, an
-# exit 2, an exit 1 with nothing to show, an exit 0 that printed findings, a command that hangs, a pipe whose first
-# command failed). Each command runs through lintcall and is judged by lintresult, its lines read by lintfindings.
+# Bugs: a missing tool counts as a pass or as an error; a non-zero exit 1..125 with findings (such as cargo clippy's
+# 101) counts as an error instead of findings; a failed run counts as a pass or as findings (a bare 127, an exit 2 or
+# 101 with nothing to show, an exit 126 or signal exit 137 with findings, an exit 1 with nothing to show, an exit 0
+# that printed findings, a command that hangs after printing a finding, a pipe whose first command failed). Each
+# command runs through lintcall and is judged by lintresult, its lines read by lintfindings; exit 101 is also checked
+# against exit 1 through lintcheck.
 t_lintresults() {
-  local over='exec sleep 30' # sleep: the command the 1-second limit ends; nothing waits for it
+  local over='echo a.txt:1: E1 x; exec sleep 30' # sleep: the command the 1-second limit ends; nothing waits for it
   lintsetup
   # shellcheck disable=SC2016 # expanded by the engine's shell, in lintin
   lintin 'git -C "$MAIN" ls-files -z > "$T/$CASE/paths"; LINT_LIMIT=1
-    one() { local rc=0; lintcall "$MAIN" "" "$1" "$T/$CASE/o" || rc=$?; lintfindings "$T/$CASE/o" "$T/$CASE/paths" > "$T/$CASE/f"
-      printf "%s=" "$2"; lintresult $rc "$T/$CASE/o" "$(wc -l < "$T/$CASE/f" | tr -d " ")" "$LINT_OVER" | cut -f1; }
-    one "echo clean" pass; one "echo a.txt:1: E1 x; exit 1" findings; one "echo lint: missing shellcheck; exit 127" missing
-    one "exit 127" bare127; one "echo a.txt:1: E1 x; exit 2" exit2; one "echo nothing here; exit 1" one0; one "echo a.txt:1: E1 x" zero1
+    one() { local rc=0 res; lintcall "$MAIN" "" "$1" "$T/$CASE/o" || rc=$?; lintfindings "$T/$CASE/o" "$T/$CASE/paths" > "$T/$CASE/f"
+      res=$(lintresult $rc "$T/$CASE/o" "$(wc -l < "$T/$CASE/f" | tr -d " ")" "$LINT_OVER")
+      printf "%s=%s\n" "$2" "$res"; }
+    one "echo clean" pass; one "echo a.txt:1: E1 x; exit 1" findings
+    one "echo a.txt:1: E1 x; exit 101" exit101; one "echo a.txt:1: E1 x; exit 125" exit125
+    one "echo lint: missing shellcheck; exit 127" missing; one "exit 127" bare127
+    one "echo a.txt:1: E1 x; exit 126" exit126; one "echo a.txt:1: E1 x; exit 137" exit137
+    one "echo bad config; exit 2" exit2_0; one "echo compile failed; exit 101" exit101_0
+    one "echo nothing here; exit 1" one0; one "echo a.txt:1: E1 x" zero1
     one "false | cat" pipe; one "'"$over"'" over
-    lintresult 127 <(echo "lint: missing shell check") 0 "" | tr "\t" /'
-  [ "$(paste -sd' ' "$T/$CASE/out")" = "pass=pass findings=findings missing=skipped bare127=error exit2=error one0=error zero1=error pipe=error over=error skipped/shell check" ] \
-    || fail "the results are not pass, findings, skipped and seven execution errors, the tool named: $(cat "$T/$CASE/out")"
+    printf "skip=%s\n" "$(lintresult 127 <(echo "lint: missing shell check") 0 "" | tr "\t" /)"'
+  [ "$(cut -f1 "$T/$CASE/out" | paste -sd' ')" = "pass=pass findings=findings exit101=findings exit125=findings missing=skipped bare127=error exit126=error exit137=error exit2_0=error exit101_0=error one0=error zero1=error pipe=error over=error skip=skipped/shell check" ] \
+    || fail "unexpected lintresult classifications: $(cat "$T/$CASE/out")"
+  grep -qxF $'exit2_0=error\tit exited 2: bad config' "$T/$CASE/out" \
+    && grep -qxF $'exit101_0=error\tit exited 101: compile failed' "$T/$CASE/out" \
+    || fail "no-finding exit 2 or 101 error did not name exit code and first line: $(grep '^exit.*_0=' "$T/$CASE/out")"
+  grep -qxF $'over=error\tit ran over its time limit of 1 seconds' "$T/$CASE/out" \
+    || fail "timeout after printing a finding line was not reported as a time-limit error: $(grep '^over=' "$T/$CASE/out")"
+  lintcmds '[{"files": ["*.rs"], "run": "echo src/a.rs:3:5: warning: text; exit 1"}, {"files": ["*.rs"], "run": "echo src/a.rs:3:5: warning: text; exit 101"}]'
+  lintwt src/a.rs one
+  echo two >> "$W/src/a.rs"
+  lintin 'lintcheck "$W" "$(git -C "$W" rev-parse HEAD)"'
+  jq -e -s 'length == 2 and .[0].result == "findings" and .[1].result == "findings" and .[0].findings == .[1].findings
+    and .[1].findings == [{file: "src/a.rs", line: 3, column: 5, text: "warning: text", code: "warning:"}]' "$T/$CASE/out" > /dev/null \
+    || fail "lintcheck did not handle exit 101 like exit 1: $(cat "$T/$CASE/out")"
 }
 
 # Bug: a finding of a file whose name holds a space and a colon is cut at its first colon, so it is a finding of no

@@ -1877,13 +1877,14 @@ Conveyor does not read other lines as findings.
 The four results:
 
 - Pass: the command exits 0 and prints no finding.
-- Findings: the command exits 1 and prints one finding or more.
+- Findings: the command exits 1 to 125 and prints one finding or more.
 - Skipped: the first line is `lint: missing <tool>` and the command exits 127. Use this when the tool is not
   installed. Conveyor also skips a command that has files to check, but that it does not run because the tree does
   not have a trigger file that main added (above). Its result is `skipped: missing <file>, which main added after the commit of this tree: it runs
   on the change on main as it is now`.
-- Execution error: any other result. For example, another exit code, an exit 127 without that first line, an exit 1
-  with no finding, an exit 0 with findings, or a command that runs for longer than 5 minutes.
+- Execution error: any other result. For example, exit 126, exit 128 or more (also with findings), an exit 127
+  without that first line, an exit 1 to 125 with no finding, an exit 0 with findings, or a command that runs for
+  longer than 5 minutes.
 
 ### The size entry
 

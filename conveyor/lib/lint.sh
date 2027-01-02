@@ -22,8 +22,9 @@
 # A lint run holds one test slot across its commands (and lintcall holds one for a direct command), as a test run does, with `bash -o pipefail -c` and a limit of LINT_LIMIT
 # seconds. A finding line is `<path>:<line>[:<column>]: <text>`, <path> a file of the tree from its top: the start of
 # each line is matched against the tree's paths (lintfindings), so a path with spaces or colons is read whole. The
-# result (lintresult): pass (exit 0, no finding line), findings (exit 1, a finding line or more), skipped (exit 127
-# with the first line `lint: missing <tool>`), or an execution error: any other end, the time limit too.
+# result (lintresult): pass (exit 0, no finding line), findings (exit 1 to 125, a finding line or more), skipped (exit
+# 127 with the first line `lint: missing <tool>`), or an execution error: any other end, exit 126, exit 128 or more,
+# and the time limit too.
 # An entry with `size` in place of `run` is the engine's own file-length check (lintsize), run with no slot.
 LINT_LIMIT=900
 . "${BASH_SOURCE[0]%/*}/lintreport.sh" || return 1 # lintreport (conveyor.sh lint), lintbaseprep (session()), lintfound and lintfoundread (lintgate)
@@ -268,7 +269,7 @@ lintresult() { # <exit> <output file> <finding lines> <over the limit: 1 or empt
   if [ -n "$4" ]; then printf 'error\tit ran over its time limit of %s seconds\n' "$LINT_LIMIT"
   elif [ "$1" = 127 ] && [[ $l =~ ^lint:\ missing\ (.+)$ ]]; then printf 'skipped\t%s\n' "${BASH_REMATCH[1]}"
   elif [ "$1" = 0 ] && [ "$3" = 0 ]; then echo pass
-  elif [ "$1" = 1 ] && [ "$3" != 0 ]; then echo findings
+  elif [[ $1 =~ ^[1-9][0-9]*$ ]] && [ "$1" -le 125 ] && [ "$3" != 0 ]; then echo findings
   elif [ "$1" = 0 ]; then printf 'error\tit exited 0 and printed %s finding line(s)\n' "$3"
   elif [ "$1" = 1 ]; then printf 'error\tit exited 1 and printed no finding line%s\n' "${l:+: $l}"
   elif [ "$1" = 127 ]; then printf 'error\tit exited 127 with no `lint: missing <tool>` first line%s\n' "${l:+: $l}"
