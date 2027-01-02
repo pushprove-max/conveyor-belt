@@ -3937,8 +3937,9 @@ further on the body limit), files one combined card per chunk (taking `--prio`, 
 findings: `Diverged` -> `P1`, `Bypass` -> `P2`, `Exact copy` -> `P3`), records the shared ref on every bundled card in
 `.filed` and via `ca_mark()` for every bundled `pairId`, and prints `Batch <k> (cards <n1,n2,...>): <ref or url>`.
 `conveyor.sh ssot-audit dismiss <pair id> --why <reason>` sets a finding to
-`Dismissed` with its one-line reason; `conveyor.sh ssot-audit restore <pair id>` returns a `Dismissed` finding to
-`Open`. `conveyor.sh ssot-audit verify [<pair id>]` advances landed filed findings to `Landed` and verifies each landed
+`Dismissed` with its one-line reason; `conveyor.sh ssot-audit restore <pair id> [--legacy]` returns a `Dismissed`
+finding to `Open`. Without `--legacy`, it targets active findings only and refuses when only a displaced legacy
+finding is `Dismissed`. Pass `--legacy` to restore a displaced finding in `legacyFindings`. `conveyor.sh ssot-audit verify [<pair id>]` advances landed filed findings to `Landed` and verifies each landed
 finding on the default branch. A match gives `Still present`. For `Verified`, the detector must check both original
 symbols in their files and find no match. A missing symbol or incomplete check gives `Could not verify`.
 Without a pair id, it also retries

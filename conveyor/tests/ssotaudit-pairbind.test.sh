@@ -355,6 +355,20 @@ EOF
   wait_until "[ \"\$(tarec $id4 .state)\" = done ]" "cat '$ta/$id4.json' '$ta/$id4.err'" || fail "e19 scan failed"
   out=$(loop ssot-audit file 333333333333 --cards 1 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"already Dismissed under $p_ab"* ]] || fail "e19 displaced dismissal did not block p_bc (rc=$rc): $out"
+  # Bug it catches: a stale Restore omitting --legacy falls back to legacyFindings and clears B/C's dismissal.
+  out=$(loop ssot-audit dismiss "$p_ab" --why "active dismissal" 2>&1) || fail "e19 active dismiss failed: $out"
+  out=$(loop ssot-audit restore "$p_ab" 2>&1) || fail "e19 active restore failed: $out"
+  jq -e --arg ab "$p_ab" '
+    any(.findings[]; .pairId == $ab and .status == "Open" and .canonical.path == "src/a.py")
+    and any(.legacyFindings[]; .pairId == $ab and .status == "Dismissed" and .dismissReason == "old dismissal")' \
+    "$ta/ssot/findings.json" >/dev/null || fail "e19 active restore touched legacy row: $(cat "$ta/ssot/findings.json")"
+  out=$(loop ssot-audit restore "$p_ab" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"is Open, not Dismissed"* ]] \
+    || fail "e19 stale restore without --legacy did not refuse (rc=$rc): $out"
+  jq -e --arg ab "$p_ab" 'any(.legacyFindings[]; .pairId == $ab and .status == "Dismissed" and .dismissReason == "old dismissal")' \
+    "$ta/ssot/findings.json" >/dev/null || fail "e19 stale restore cleared legacy dismissal: $(cat "$ta/ssot/findings.json")"
+  out=$(loop ssot-audit file 333333333333 --cards 1 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"already Dismissed under $p_ab"* ]] || fail "e19 stale restore unblocked p_bc (rc=$rc): $out"
   out=$(loop ssot-audit restore "$p_ab" --legacy 2>&1) || fail "e19 legacy restore failed: $out"
   jq -e --arg ab "$p_ab" '
     any(.findings[]; .pairId == $ab and .status == "Open" and .canonical.path == "src/a.py")

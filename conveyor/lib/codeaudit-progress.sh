@@ -283,8 +283,7 @@ ca_dismiss() { # dismiss <pairId> --why <reason>
 }
 
 # `conveyor.sh $CA_ACT restore <pairId> [--legacy]`: transitions Dismissed -> Open.
-# For SSOT, --legacy targets a displaced row in legacyFindings; without it, a legacy dismissal is restored only when
-# no active row with that pairId is Dismissed.
+# For SSOT, --legacy targets a displaced row in legacyFindings; without it, only findings is targeted.
 ca_restore() { # restore <pairId> [--legacy]
   local f=$TESTACTS/$CA_STORE lock cur new status leg_status arr=findings legacy=0
   if [ $# = 2 ] && [ "$1" = restore ] && [[ $2 =~ $CA_PAIRRX ]]; then :
@@ -303,16 +302,10 @@ ca_restore() { # restore <pairId> [--legacy]
     fi
   else
     status=$(jq -r --arg p "$2" 'first(.findings[] | select(.pairId == $p) | .status) // empty' <<<"$cur")
-    if [ "$status" != Dismissed ] && [ "$CA_SUB" = ssot ]; then
-      leg_status=$(jq -r --arg p "$2" 'first((.legacyFindings // [])[] | select(.pairId == $p and .status == "Dismissed") | .status) // empty' <<<"$cur")
-      [ "$leg_status" != Dismissed ] || arr=legacyFindings
-    fi
-    if [ "$arr" = findings ]; then
-      if [ -z "$status" ]; then
-        exec {lock}>&-; echo "conveyor: there is no $CA_LABEL finding $2; nothing restored" >&2; return 2
-      elif [ "$status" != Dismissed ]; then
-        exec {lock}>&-; echo "conveyor: $CA_LABEL finding $2 is $status, not Dismissed; nothing restored" >&2; return 2
-      fi
+    if [ -z "$status" ]; then
+      exec {lock}>&-; echo "conveyor: there is no $CA_LABEL finding $2; nothing restored" >&2; return 2
+    elif [ "$status" != Dismissed ]; then
+      exec {lock}>&-; echo "conveyor: $CA_LABEL finding $2 is $status, not Dismissed; nothing restored" >&2; return 2
     fi
   fi
   new=$(jq -c --arg arr "$arr" --arg p "$2" --arg t "$(clock)" \

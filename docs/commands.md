@@ -1081,7 +1081,9 @@ Tests:
   filed, landed or verified finding (`conveyor/README.md`, Test actions).
 - `ssot-audit dismiss <pair id> --why <reason>` sets an SSOT finding to `Dismissed` by its stable pair id with a
   one-line reason. Dismissals survive line shifts.
-- `ssot-audit restore <pair id>` returns a `Dismissed` SSOT finding to `Open`.
+- `ssot-audit restore <pair id> [--legacy]` returns a `Dismissed` SSOT finding to `Open`. Without `--legacy`, it
+  targets active findings only and refuses when only a displaced legacy finding is `Dismissed`. Pass `--legacy` to
+  restore a displaced finding in `legacyFindings`.
 - `ssot-audit verify [<pair id>]` checks landed SSOT findings on the default branch and marks each one `Verified`,
   `Still present` or `Could not verify`. For `Verified`, the detector must check both original symbols in their files
   and find no match. If a symbol moves, the area disappears or a scan limit prevents the check, the finding shows
