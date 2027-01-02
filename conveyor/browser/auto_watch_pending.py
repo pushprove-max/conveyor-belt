@@ -14,6 +14,7 @@ from typing import Any
 if __package__:
     from ..pylib import locks as _locks
     from ..pylib import login_common as _login_common
+    from ..pylib.snapshot import procs
     from . import slots as _slots
 else:
     import slots as _slots
@@ -23,6 +24,7 @@ else:
         sys.path.insert(0, _conveyor_dir)
     from pylib import locks as _locks
     from pylib import login_common as _login_common
+    from pylib.snapshot import procs
 
 LogFn = Callable[[str, Mapping[str, str]], None]
 
@@ -47,6 +49,26 @@ def valid_pid(value: Any) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return value
     return None
+
+
+def owner_fields(payload: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Return {'session_pid', 'session_started'} when payload names a PID; None if that PID is not running."""
+    pid = valid_pid(payload.get('session_pid'))
+    if pid is None:
+        return {}
+    started = procs.started(pid)
+    if started is None:
+        return None
+    return {'session_pid': pid, 'session_started': started}
+
+
+def owner_alive(record: Mapping[str, Any]) -> bool:
+    """Return True when record has no owner PID, or its owner (PID and start time) is still alive."""
+    pid = valid_pid(record.get('session_pid'))
+    if pid is None:
+        return True
+    started = record.get('session_started')
+    return isinstance(started, str) and procs.alive(pid, started)
 
 
 def snapshot_fields(snapshot: dict[str, Any]) -> tuple[str, list[Path], dict[str, dict[str, Any]]] | None:
@@ -82,9 +104,6 @@ def save_pending_snapshot(
     call_id = call_id if isinstance(call_id, str) else ''
     aw_dir, pending_dir = info
     record = {**snapshot, 'session_id': sid, 'tool_use_id': call_id}
-    pid = valid_pid(payload.get('session_pid'))
-    if pid is not None:
-        record['session_pid'] = pid
     try:
         with pending_lock(aw_dir):
             pending_dir.mkdir(parents=True, exist_ok=True)

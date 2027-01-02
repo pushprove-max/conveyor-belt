@@ -690,7 +690,11 @@ def pretool_snapshot(payload: dict[str, Any], *, env: Mapping[str, str] | None =
         if not base_url:
             return None
     reports_dirs = [str(d) for d in _reports_dirs(cwd, e)]
+    owner = _pending.owner_fields(payload)
+    if owner is None:
+        return None
     return {
+        **owner,
         'base_url': base_url,
         'reports_dirs': reports_dirs,
         'paths': {c: {'before': _file_stat_sig(c), 'sha256s': shas} for c, shas in expected.items()},
@@ -718,6 +722,37 @@ _cleanup_pending_dirs = _pending.cleanup_pending_dirs
 _snapshot_fields = _pending.snapshot_fields
 
 
+def _match_pending(
+    record: Mapping[str, Any],
+    base_url: str,
+    reports_dirs: list[Path],
+    pending: dict[str, dict[str, Any]],
+    env: Mapping[str, str],
+    *,
+    pending_file: str | None = None,
+) -> list[str]:
+    """Match pending HTML paths and watch them only while the snapshot owner is still alive."""
+    if not _pending.owner_alive(record):
+        return []
+    if pending_file is not None and not os.path.exists(pending_file):
+        return []
+    matched: list[str] = []
+    for cand, spec in list(pending.items()):
+        after = _file_stat_sig(cand)
+        if after is None or after == spec.get('before') or after[2] <= 0:
+            continue
+        if _file_sha256(cand) in spec['sha256s']:
+            matched.append(cand)
+    if not matched:
+        return []
+    if not _pending.owner_alive(record):
+        return []
+    if pending_file is not None and not os.path.exists(pending_file):
+        return []
+    _watch_candidates(base_url, matched, reports_dirs, env)
+    return matched
+
+
 def wait_snapshot(snapshot: dict[str, Any], *, env: Mapping[str, str] | None = None,
                   timeout: float = _PRETOOL_WAIT_SEC, poll_sec: float = _PRETOOL_POLL_SEC) -> int:
     """Wait briefly for snapshotted HTML paths to match the expected content, then auto-watch them."""
@@ -734,18 +769,16 @@ def wait_snapshot(snapshot: dict[str, Any], *, env: Mapping[str, str] | None = N
             pending_file = raw_pf
     deadline = time.monotonic() + timeout
     while pending and time.monotonic() < deadline:
+        if not _pending.owner_alive(snapshot):
+            if pending_file is not None:
+                _update_pending_file(pending_file, list(pending), e)
+            break
         if pending_file is not None and not os.path.exists(pending_file):
             break
-        changed: list[str] = []
-        for cand, spec in list(pending.items()):
-            after = _file_stat_sig(cand)
-            if after is None or after == spec.get('before') or after[2] <= 0:
-                continue
-            if _file_sha256(cand) in spec['sha256s']:
-                changed.append(cand)
-                del pending[cand]
+        changed = _match_pending(snapshot, base_url, reports_dirs, pending, e, pending_file=pending_file)
         if changed:
-            _watch_candidates(base_url, changed, reports_dirs, e)
+            for cand in changed:
+                del pending[cand]
             if pending_file is not None:
                 _update_pending_file(pending_file, changed, e)
         if pending:
@@ -787,16 +820,18 @@ def check_pending_snapshots(payload: dict[str, Any], *, env: Mapping[str, str] |
                     p.unlink(missing_ok=True)
                     continue
                 # Legacy OpenCode emits state only for top-level sessions, so check every snapshot in this pane.
-                # Keep unmatched snapshots from other session IDs while their process may still finish.
-                snap_pid = _pending.valid_pid(data.get('session_pid'))
-                dead_pid = snap_pid is not None and not _browserd._default_pid_alive(snap_pid)
+                # Drop snapshots whose owner process exited or was replaced (PID reuse), and keep unmatched
+                # snapshots from other session IDs while their process may still finish.
+                if not _pending.owner_alive(data):
+                    p.unlink(missing_ok=True)
+                    continue
                 same_sid = data.get('session_id') == sid
                 call_id = data.get('tool_use_id') if isinstance(data.get('tool_use_id'), str) else ''
-                done = dead_pid or (same_sid and (
+                done = same_sid and (
                     (state == 'idle' and stop) or state == 'clear' or bool(
                         call_id and clear_prompt == f'opencode:{call_id}'
                     )
-                ))
+                )
                 to_check.append((p, data, done))
                 if done:
                     p.unlink(missing_ok=True)
@@ -810,17 +845,12 @@ def check_pending_snapshots(payload: dict[str, Any], *, env: Mapping[str, str] |
         if fields is None:
             continue
         base_url, reports_dirs, pending = fields
-        matched: list[str] = []
-        for cand, spec in pending.items():
-            after = _file_stat_sig(cand)
-            if after is None or after == spec.get('before') or after[2] <= 0:
-                continue
-            if _file_sha256(cand) in spec['sha256s']:
-                matched.append(cand)
-        if matched:
-            _watch_candidates(base_url, matched, reports_dirs, e)
-            if not done:
-                _update_pending_file(str(p), matched, e)
+        matched = _match_pending(
+            data, base_url, reports_dirs, pending, e,
+            pending_file=None if done else str(p),
+        )
+        if matched and not done:
+            _update_pending_file(str(p), matched, e)
     return 0
 
 

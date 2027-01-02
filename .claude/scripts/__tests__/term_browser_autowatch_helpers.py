@@ -732,18 +732,30 @@ def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
         oc_dead_html = reports / 'oc-dead.html'
         dead_payload = {
             'cwd': str(repo), 'session_id': 's-oc-dead', 'tool_use_id': 'call-dead-1',
-            'session_pid': 424242, 'tool_name': 'Write',
+            'session_pid': os.getpid(), 'tool_name': 'Write',
             'tool_input': {'file_path': str(oc_dead_html), 'content': '<html><body>dead</body></html>'},
         }
-        dead_snap = auto_watch_mod.pretool_snapshot(dead_payload, env=tmux_env)
+        # Simulate PID reuse: capture a past start time, write matching HTML, then check against live os.getpid().
+        with mock.patch.object(auto_watch_mod._pending.procs, 'started', return_value='Mon Jan  1 00:00:00 1999'):
+            dead_snap = auto_watch_mod.pretool_snapshot(dead_payload, env=tmux_env)
         tc.assertIsNotNone(dead_snap)
         dead_pf = auto_watch_mod._save_pending_snapshot(dead_snap, dead_payload, tmux_env)
         tc.assertIsNotNone(dead_pf)
-        with mock.patch.object(auto_watch_mod._browserd, '_default_pid_alive', return_value=False):
-            tc.assertEqual(auto_watch_mod.check_pending_snapshots(
-                {'cwd': str(repo), 'state': 'working', 'session_id': 's-oc-parent'},
-                env=tmux_env,
-            ), 0)
+        oc_dead_html.write_text('<html><body>dead</body></html>', encoding='utf-8')
+        # E2: detached wait_snapshot must drop the snapshot without opening a tab while it is still polling.
+        tc.assertEqual(auto_watch_mod.wait_snapshot(
+            {**dead_snap, 'pending_file': str(dead_pf)}, env=tmux_env, timeout=0.5, poll_sec=0.01,
+        ), 0)
+        tc.assertFalse(dead_pf.exists())
+        tc.assertFalse(pending_root.exists())
+        tc.assertFalse(any(e.path == str(oc_dead_html.resolve()) for e in rec.watch_tasks.values()))
+        # E1: startup check_pending_snapshots must also drop a snapshot whose owner PID was reused.
+        dead_pf = auto_watch_mod._save_pending_snapshot(dead_snap, dead_payload, tmux_env)
+        tc.assertIsNotNone(dead_pf)
+        tc.assertEqual(auto_watch_mod.check_pending_snapshots(
+            {'cwd': str(repo), 'state': 'working', 'session_id': 's-oc-parent', 'start': True},
+            env=tmux_env,
+        ), 0)
         tc.assertFalse(dead_pf.exists())
         tc.assertFalse(pending_root.exists())
         tc.assertFalse(any(e.path == str(oc_dead_html.resolve()) for e in rec.watch_tasks.values()))
