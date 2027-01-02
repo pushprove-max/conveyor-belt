@@ -55,6 +55,7 @@ def _install_launchers(fake_home: Path, repo: Path) -> dict[str, object]:
     )
     codex_home = fake_home / 'codex'
     codex_home.mkdir(exist_ok=True)
+    codex_hooks = codex_home / 'hooks.json'
     agy_hooks = fake_home / 'agy' / 'hooks.json'
     oc_plugins = fake_home / 'opencode' / 'plugins'
     conveyor_dir = str(ROOT / 'conveyor')
@@ -69,6 +70,7 @@ def _install_launchers(fake_home: Path, repo: Path) -> dict[str, object]:
             'HOME': str(fake_home),
             'XDG_DATA_HOME': str(data_home),
             'CODEX_HOME': str(codex_home),
+            'CONVEYOR_CODEX_HOOKS': str(codex_hooks),
             'CONVEYOR_AGY_HOOKS': str(agy_hooks),
         }
         with mock.patch.dict(os.environ, install_env, clear=False), \
@@ -82,7 +84,7 @@ def _install_launchers(fake_home: Path, repo: Path) -> dict[str, object]:
     finally:
         if added_path:
             sys.path.remove(conveyor_dir)
-    codex_cfg = json.loads((codex_home / 'hooks.json').read_text(encoding='utf-8'))
+    codex_cfg = json.loads(codex_hooks.read_text(encoding='utf-8'))
     codex_cmd = codex_cfg['hooks']['PostToolUse'][0]['hooks'][0]['command']
     agy_cfg = json.loads(agy_hooks.read_text(encoding='utf-8'))
     agy_cmd = agy_cfg['conveyor']['PostToolUse'][0]['hooks'][0]['command']
