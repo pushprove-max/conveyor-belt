@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from term_browser_autowatch_launchers import (
+    AUTO_WATCH_SH,
     HOOKS_JSON,
     ROOT,
     _git,
@@ -23,6 +24,7 @@ from term_browser_autowatch_launchers import (
     _run_hook,
     _run_opencode_plugin_after,
 )
+from term_browser_nobrowser_helpers import assert_no_browser_probe
 
 
 def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
@@ -873,73 +875,9 @@ def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
         tc.assertEqual((r.returncode, r.stdout, r.stderr), (0, '', ''))
         tc.assertFalse(py_log.exists(), 'Python ran with no browser env')
 
-        # F3/E1/E7: Real daemon with no browser binary returns hasBrowser=False; Bash hook exits before find/Python
-        # even with no stamp, and file is never marked seen.
-        nobin_h = harness_cls(tc)
-        orig_launcher = nobin_h.daemon._launcher
-        nobin_h.daemon._launcher = daemon_mod._launch.launch_browser
-        nobin_res = nobin_h.call_async(nobin_h.daemon.reserve('ct-nobin', 'app-repo'))
-        nobin_rec = nobin_h.daemon.terminals['ct-nobin']
-        find_log = base / 'find.log'
-        real_find = subprocess.check_output(['which', 'find'], text=True).strip()
-        spy_find = spy_bin / 'find'
-        spy_find.write_text(f'#!/usr/bin/env bash\necho "$@" >> "{find_log}"\nexec "{real_find}" "$@"\n', encoding='utf-8')
-        spy_find.chmod(0o755)
-        nobin_env = {**hook_env, 'CB_BROWSER_URL': nobin_res['cdpUrl'], 'CB_BROWSER_STATE_DIR': str(nobin_h.runtime_dir)}
-        with mock.patch.object(daemon_mod._launch, 'discover_browser', return_value=None):
-            st_code, st_info = cli_mod._http_call(nobin_res['cdpUrl'], 'GET', '/cb/v1/status')
-            tc.assertEqual(st_code, 200)
-            tc.assertFalse(st_info['hasBrowser'])
-            tc.assertNotIn('browserError', st_info)
-            py_log.unlink(missing_ok=True)
-            find_log.unlink(missing_ok=True)
-            r = _run_hook({'cwd': str(repo), 'session_id': 's1', 'tool_name': 'Bash',
-                           'tool_input': {'command': 'echo hi > reports/card.html'}}, nobin_env)
-            tc.assertEqual((r.returncode, r.stdout, r.stderr), (0, '', ''))
-            tc.assertFalse(find_log.exists(), 'find ran on a host without a browser')
-            tc.assertFalse(py_log.exists(), 'Python ran on a host without a browser')
-            tc.assertFalse((nobin_h.runtime_dir / 'autowatch').exists())
-            # E1: Same check with CB_BROWSER_URL unset (Board reserves by sessionId with no tmux_pane).
-            spy_tmux = spy_bin / 'tmux'
-            spy_tmux.write_text('#!/usr/bin/env bash\necho ct-nobin\n', encoding='utf-8')
-            spy_tmux.chmod(0o755)
-            nobin_tmux_env = {k: v for k, v in nobin_env.items() if k != 'CB_BROWSER_URL'}
-            nobin_tmux_env.update({'TMUX_PANE': '%12', 'CONVEYOR_TERM_SOCKET': '/tmp/ct-nobin.sock'})
-            r = _run_hook({'cwd': str(repo), 'session_id': 's1', 'tool_name': 'Bash',
-                           'tool_input': {'command': 'echo hi > reports/card.html'}}, nobin_tmux_env)
-            tc.assertEqual((r.returncode, r.stdout, r.stderr), (0, '', ''))
-            tc.assertFalse(find_log.exists(), 'find ran on a browserless tmux terminal without CB_BROWSER_URL')
-            tc.assertFalse(py_log.exists(), 'Python ran on a browserless tmux terminal without CB_BROWSER_URL')
-            tc.assertFalse((nobin_h.runtime_dir / 'autowatch').exists())
-            st, data = cli_mod._http_call(nobin_res['cdpUrl'], 'POST', '/cb/v1/watch',
-                                          {'path': str(card_html), 'auto': True})
-            tc.assertEqual((st, data), (200, {'skipped': True, 'reason': 'no-browser', 'watching': False}))
-            tc.assertFalse(nobin_rec.auto_watched)
-            tc.assertEqual(nobin_rec.last_error, '')
-
-        # F7: Invalid explicit CB_BROWSER_BIN is surfaced on status, watch (503), and the daemon log instead of hidden.
-        bad_bin_msg = "CB_BROWSER_BIN is set to '/missing/browser', which does not exist or is not executable."
-        with mock.patch.object(daemon_mod._launch, 'discover_browser',
-                               side_effect=daemon_mod._launch.BrowserNotFoundError(bad_bin_msg)):
-            st_code, st_info = cli_mod._http_call(nobin_res['cdpUrl'], 'GET', '/cb/v1/status')
-            tc.assertEqual(st_code, 200)
-            tc.assertFalse(st_info['hasBrowser'])
-            tc.assertIn('CB_BROWSER_BIN', st_info.get('browserError', ''))
-            st, err_data = cli_mod._http_call(nobin_res['cdpUrl'], 'POST', '/cb/v1/watch',
-                                              {'path': str(card_html), 'auto': True})
-            tc.assertEqual(st, 503)
-            tc.assertIn('CB_BROWSER_BIN', err_data.get('error', ''))
-            tc.assertFalse(nobin_rec.auto_watched)
-            r = _run_hook({'cwd': str(repo), 'session_id': 's1', 'tool_name': 'Bash',
-                           'tool_input': {'command': 'echo hi > reports/card.html'}}, nobin_env)
-            tc.assertEqual((r.returncode, r.stdout, r.stderr), (0, '', ''))
-            logs = list(nobin_h.runtime_dir.glob('*.log'))
-            tc.assertEqual(len(logs), 1)
-            tc.assertIn('CB_BROWSER_BIN', logs[0].read_text(encoding='utf-8'))
-
-        # Once a browser becomes available later, auto-watch can open that same file.
-        nobin_h.daemon._launcher = orig_launcher
-        st, opened = cli_mod._http_call(nobin_res['cdpUrl'], 'POST', '/cb/v1/watch',
-                                        {'path': str(card_html), 'auto': True})
-        tc.assertEqual(st, 200)
-        tc.assertTrue(opened['watching'])
+        assert_no_browser_probe(
+            tc, daemon_mod, cli_mod, harness_cls,
+            base=base, repo=repo, reports=reports, card_html=card_html,
+            hook_env=hook_env, spy_bin=spy_bin, py_log=py_log,
+            run_hook=_run_hook, auto_watch_sh=AUTO_WATCH_SH,
+        )

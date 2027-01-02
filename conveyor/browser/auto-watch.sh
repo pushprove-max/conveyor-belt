@@ -34,6 +34,87 @@ session_key() {
   printf '%s' "${key:0:180}"
 }
 
+# Read one tmux format string for TMUX_PANE (matches cli.py:_tmux_session_for_pane).
+tmux_query() {
+  local fmt=$1 tmux_sock out=''
+  command -v tmux >/dev/null 2>&1 || return 1
+  tmux_sock=${CONVEYOR_TERM_SOCKET:-${TMUX:+${TMUX%%,*}}}
+  if [ -n "$tmux_sock" ]; then
+    out=$(tmux -N -S "$tmux_sock" display-message -p -t "$TMUX_PANE" "$fmt" 2>/dev/null || true)
+  else
+    out=$(tmux display-message -p -t "$TMUX_PANE" "$fmt" 2>/dev/null || true)
+  fi
+  out=${out%%$'\n'*}
+  [ -n "$out" ] || return 1
+  printf '%s' "$out"
+}
+
+# Read HTTP response headers (Bash 3.2-safe) and, when X-Conveyor-Browser-State is absent (older daemon),
+# check JSON hasBrowser via jq on the same response. Return 0 for absent, 1 for HTTP 200 otherwise, 2 on error.
+http_response_state() {
+  local LC_ALL=C status='' line='' header_val='' header_seen=0 body='' rc
+  IFS= read -r -t 1 status || return 2
+  status=${status%$'\r'}
+  [[ $status =~ ^HTTP/1\.[01][[:space:]]+200([[:space:]]|$) ]] || return 2
+  while :; do
+    IFS= read -r -t 1 line || return 2
+    line=${line%$'\r'}
+    [ -n "$line" ] || break
+    if [[ $line =~ ^[Xx]-[Cc][Oo][Nn][Vv][Ee][Yy][Oo][Rr]-[Bb][Rr][Oo][Ww][Ss][Ee][Rr]-[Ss][Tt][Aa][Tt][Ee]:[[:space:]]*(.*)$ ]]; then
+      [ "$header_seen" -eq 0 ] || return 2
+      header_seen=1
+      header_val=${BASH_REMATCH[1]}
+    fi
+  done
+  if [ "$header_seen" -eq 1 ]; then
+    [[ $header_val =~ ^absent[[:space:]]*$ ]] && return 0
+    return 1
+  fi
+  command -v jq >/dev/null 2>&1 || return 1
+  while :; do
+    line=''
+    if IFS= read -r -t 1 line; then
+      body+=$line$'\n'
+    else
+      rc=$?
+      body+=$line
+      [ "$rc" -le 128 ] || return 2
+      break
+    fi
+  done
+  if [ -n "$body" ] && jq -e 'type == "object" and .hasBrowser == false and ((.browserError // "") == "")' <<<"$body" >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
+# Probe /cb/v1/status live over loopback HTTP using bash /dev/tcp (no curl or jq needed for new daemons).
+tcp_browser_state() {
+  local url=${1%/} http_host host port rc
+  [[ $url =~ ^http://(127\.0\.0\.1|localhost|\[::1\]):([0-9]+)$ ]] || return 2
+  http_host=${BASH_REMATCH[1]}
+  port=${BASH_REMATCH[2]}
+  [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || return 2
+  host=${http_host#[}
+  host=${host%]}
+  { exec 3<>"/dev/tcp/$host/$port"; } 2>/dev/null || return 2
+  if ! printf 'GET /cb/v1/status HTTP/1.1\r\nHost: %s:%s\r\nX-Conveyor-Browser: 1\r\nConnection: close\r\n\r\n' "$http_host" "$port" >&3 2>/dev/null; then
+    exec 3<&- 3>&-
+    return 2
+  fi
+  http_response_state <&3
+  rc=$?
+  exec 3<&- 3>&-
+  return "$rc"
+}
+
+curl_resolve_state() {
+  local resp
+  resp=$(curl -si --max-time 1 --unix-socket "$rt/browserd.sock" -H 'X-Conveyor-Browser: 1' \
+    --get --data-urlencode "$1=$2" "http://localhost/resolve" 2>/dev/null) || return 2
+  http_response_state <<<"$resp"
+}
+
 if [ "$mode" = pending ]; then
   key=$(session_key)
   shopt -s nullglob
@@ -79,35 +160,37 @@ case $tool in
     ;;
   Bash | shell | run_command)
     [ "$mode" != pretool ] || exit 0
-    if command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
-      st=''
-      if [ -n "${CB_BROWSER_URL:-}" ]; then
-        st=$(curl -sf --max-time 1 -H 'X-Conveyor-Browser: 1' "${CB_BROWSER_URL%/}/cb/v1/status" 2>/dev/null || true)
-      elif [ -n "${TMUX_PANE:-}" ] && [ -S "$rt/browserd.sock" ]; then
-        # Match cli.py:resolve_endpoint(): try tmux sessionId first (Board reserves without pane), then pane.
-        tmux_sock=${CONVEYOR_TERM_SOCKET:-${TMUX:+${TMUX%%,*}}}
-        sid=''
-        if command -v tmux >/dev/null 2>&1; then
-          if [ -n "$tmux_sock" ]; then
-            sid=$(tmux -N -S "$tmux_sock" display-message -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null || true)
-          else
-            sid=$(tmux display-message -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null || true)
-          fi
-          sid=${sid%%$'\n'*}
+    st_rc=2
+    if [ -n "${CB_BROWSER_URL:-}" ]; then
+      if command -v curl >/dev/null 2>&1; then
+        if resp=$(curl -si --max-time 1 -H 'X-Conveyor-Browser: 1' \
+            "${CB_BROWSER_URL%/}/cb/v1/status" 2>/dev/null); then
+          http_response_state <<<"$resp"
+          st_rc=$?
         fi
-        if [ -n "$sid" ]; then
-          st=$(curl -sf --max-time 1 --unix-socket "$rt/browserd.sock" -H 'X-Conveyor-Browser: 1' \
-            --get --data-urlencode "sessionId=${sid}" "http://localhost/resolve" 2>/dev/null || true)
-        fi
-        if [ -z "$st" ]; then
-          st=$(curl -sf --max-time 1 --unix-socket "$rt/browserd.sock" -H 'X-Conveyor-Browser: 1' \
-            --get --data-urlencode "pane=${TMUX_PANE}" "http://localhost/resolve" 2>/dev/null || true)
-        fi
+      else
+        tcp_browser_state "$CB_BROWSER_URL"
+        st_rc=$?
       fi
-      if [ -n "$st" ] && jq -e 'type == "object" and .hasBrowser == false and ((.browserError // "") == "")' <<<"$st" >/dev/null 2>&1; then
-        exit 0
+    elif [ -n "${TMUX_PANE:-}" ] && [ -S "$rt/browserd.sock" ]; then
+      if command -v curl >/dev/null 2>&1; then
+        # Match cli.py:resolve_endpoint(): try tmux sessionId first (Board reserves without pane), then pane.
+        sid=$(tmux_query '#{session_name}' || true)
+        if [ -n "$sid" ]; then
+          curl_resolve_state sessionId "$sid"
+          st_rc=$?
+        fi
+        if [ "$st_rc" -eq 2 ]; then
+          curl_resolve_state pane "$TMUX_PANE"
+          st_rc=$?
+        fi
+      elif brow_url=$(tmux_query '#{@conveyor_browser}'); then
+        # The Board saves the reserved endpoint in @conveyor_browser (dashboard_server_term_host.py).
+        tcp_browser_state "$brow_url"
+        st_rc=$?
       fi
     fi
+    [ "$st_rc" -ne 0 ] || exit 0
     # Check the stamp before starting Python.
     key=$(session_key)
     aw_dir=$rt/autowatch

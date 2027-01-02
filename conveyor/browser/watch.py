@@ -76,13 +76,16 @@ def browser_state(rec, launcher) -> tuple[bool, str]:
         return False, str(exc)
 
 
-def status_payload(rec, launcher) -> dict[str, Any]:
-    """Build /cb/v1/status payload including hasBrowser and any browserError."""
+def status_response(rec, launcher) -> tuple[dict[str, Any], dict[str, str]]:
+    """Build /cb/v1/status payload and X-Conveyor-Browser-State header from browser_state()."""
     has_browser, browser_err = browser_state(rec, launcher)
     data = {**rec.status_dict(), 'hasBrowser': has_browser}
     if browser_err:
         data['browserError'] = browser_err
-    return data
+        state = 'error'
+    else:
+        state = 'available' if has_browser else 'absent'
+    return data, {'X-Conveyor-Browser-State': state}
 
 
 def prepare(rec, method: str, route: str, body: dict[str, Any], *, launcher=None) -> tuple[int, dict | Watch]:
