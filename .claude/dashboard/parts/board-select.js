@@ -232,8 +232,8 @@
       },
     }) || null;
     const outcomes = new Map(keys.map((k) => [k, { state: 'waiting' }]));
-    let answered = 0, status = '', unknown = false;
-    const starts = [];
+    let answered = 0, status = '', unknown = false, undo = null;
+    const starts = [], startBenefit = new Set();
     ctrl?.progress({ completed: 0, outcomes });
     B.running.add(repo);
     const one = (k) => {
@@ -250,7 +250,7 @@
         return;
       }
       outcomes.set(k, { state: 'filing' });
-      if (what === 'now') { starts.push(k); return; }
+      if (what === 'now') { starts.push(k); if (later.benefitOnly(r.x)) startBenefit.add(k); return; }
       ctrl?.progress({ completed: answered, outcomes });
       draw();
       let lastRefusal = null;
@@ -279,7 +279,7 @@
       if (!starts.length) return;
       draw();
       const ids = starts.map((k) => idOf(all.get(k)));
-      let rows, reason;
+      let rows, reason, batchRec = null;
       const ok = await send('now', ['--batch', ...ids], null, repo, undefined, undefined, undefined, {
         quiet: true, onRefuse: (msg, code) => {
           reason = msg;
@@ -290,6 +290,7 @@
         batchRecord: (text) => {
           const reply = startReceipt(text, ids);
           rows = reply.results;
+          batchRec = reply.record;
           return JSON.stringify(reply.record);
         },
       });
@@ -299,7 +300,7 @@
         status = `Unconfirmed for ${starts.map(nameOfKey).join(', ')}. ${reason || window.DASH_APP.NO_ANSWER} Check Queue before asking again.`;
         return;
       }
-      const pending = [], picked = [];
+      const pending = [], picked = [], acceptedBenefit = [];
       rows.forEach(({ state, reason }, i) => {
         const k = starts[i], name = nameOfKey(k);
         if (state === 'failed') {
@@ -310,11 +311,25 @@
           skipped.push([name, reason]);
           outcomes.set(k, { state: 'skipped', reason });
         } else {
+          if (state === 'accepted' && startBenefit.has(k)) acceptedBenefit.push({ id: ids[i], at: later.releasedAt(batchRec, ids[i]) });
           (state === 'pending' ? pending : state === 'picked' ? picked : done).push(name);
           selection.delete(k);
           outcomes.set(k, { state: 'filed', doneChip: state === 'picked' ? 'Already picked' : 'Accepted' });
         }
       });
+      if (done.length > 0 && acceptedBenefit.length === done.length && acceptedBenefit.every((x) => x.at)) {
+        undo = (r) => {
+          const byAt = new Map();
+          for (const { id, at } of acceptedBenefit) {
+            if (!byAt.has(at)) byAt.set(at, []);
+            byAt.get(at).push(id);
+          }
+          Array.from(byAt.entries()).reduce(
+            (p, [at, list]) => p.then((good) => (good ? send('now', ['--undo', at, ...list], null, r) : false)),
+            Promise.resolve(true),
+          );
+        };
+      }
       status = [pending.length && `Already waiting for a pick: ${pending.join(', ')}.`,
         picked.length && `Already picked: ${picked.join(', ')}.`].filter(Boolean).join(' ');
       ctrl?.progress({ completed: keys.length, outcomes });
@@ -338,7 +353,7 @@
           note: [done.length && status, skipNote].filter(Boolean).join(' '),
         });
       }
-      say(result(what, done, skipped, failed, repo, repoUrl, status), null, undefined, repo);
+      say(result(what, done, skipped, failed, repo, repoUrl, status), S.d && repo === S.d.repo && undo ? () => undo(repo) : null, undefined, repo);
       draw();
       return true;
     }, (e) => {
@@ -397,10 +412,13 @@
     };
     const dep = act('Depends on…', 'btn-quiet', 'sel-depends', () => { B.dep = !B.dep; draw(); }, 'depends');
     dep.setAttribute('aria-expanded', String(B.dep));
-    const starts = Array.from(B.keys).filter((k) => m.has(k) && later.startable(m.get(k).x)).length;
+    const startItems = Array.from(B.keys).filter((k) => m.has(k) && later.startable(m.get(k).x)).map((k) => m.get(k).x);
+    const benefitStart = startItems.length > 0 && startItems.every((x) => later.benefitOnly(x));
     const nowFk = fbKeyOf(repo, 'now', false), nowBad = af?.stateOf(nowFk)?.phase === 'bad';
-    const now = nowBad ? plainBtn('Start now', 'btn-primary', NOW) : later.guarded(NOW, 'spend', 'Start now', `Click again to start ${plural(starts)}`,
-      NOW, `Start now for the ${plural(n)} selected`, () => run('now'), ARM_MS);
+    const now = nowBad ? plainBtn('Start now', 'btn-primary', NOW)
+      : benefitStart ? button('Start now', `btn-primary ${NOW}`, NOW, `Start now for the ${plural(n)} selected`, () => run('now'))
+        : later.guarded(NOW, 'spend', 'Start now', `Click again to start ${plural(startItems.length)}`,
+          NOW, `Start now for the ${plural(n)} selected`, () => run('now'), ARM_MS);
     now.classList.add(NOW, 'btn-primary');
     bindFb(now, 'now', off);
     // Close issue, a button that cannot be undone ('final'). Armed, guarded() gives it the ask as its words and label,

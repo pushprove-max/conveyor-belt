@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   window.DASH_APP.part('board-replies', function (shared) {
-    const { S, issues, lanes, draw, clearWait, onMoved } = shared;
+    const { S, issues, ctl, waitsOf, send, say, place, lanes, draw, clearWait, onMoved } = shared;
     // The record a control answer brought (ms: when the host had it, or null) stands as the one in force here, as long
     // as the Board's own answer does (render). Each card it moves into or out of Held came to its column then; the
     // others keep their time (a card the page did not draw before it takes the answer's time in lanes()). holds: the
@@ -121,8 +121,37 @@
     function fbSync(root) {
       if (root) window.ACT_FEEDBACK?.sync?.(root);
     }
+    // Hold and Queue undo each other.
+    function hold(item) { const n = String(item.issue); send('hold', [n], null, null, (r) => send('release', [n], null, r)); }
+    function releasedAt(rec, n) {
+      const e = rec && rec.released && typeof rec.released === 'object' ? rec.released[String(n)] : null;
+      return typeof e === 'string' ? e : e && typeof e.at === 'string' ? e.at : null;
+    }
+    function releaseTime(text, n) {
+      try { return releasedAt(JSON.parse(text), n); } catch { return null; }
+    }
+    // Released before a queued card: its place in the order is set while it is still held, and only then is it
+    // released, so a loop that picks between the two never takes it ahead of where it was put. Both name the project
+    // the card was moved in, whichever is picked while the first is out.
+    // A card released while an issue it depends on is open says so beside it at once (S.released), for as long as it
+    // still waits, in the project it was released in: another project picked forgets it.
+    function release(item, before) {
+      const n = String(item.issue), wasHeld = Boolean(ctl() && issues(ctl().held).includes(item.issue));
+      let relAt = null;
+      const capture = (text) => { relAt = releaseTime(text, n); return text; };
+      const done = () => { if (waitsOf(item).length) S.released.add(item.issue); };
+      // A benefit-only issue was not in held: Undo removes only its released entry if still at relAt, never adding a hold.
+      const undo = (r) => {
+        if (wasHeld) { send('hold', [n], null, r); return; }
+        if (!relAt) { say(`Not done: Undo has no release time for #${n}.`); return; }
+        send('release', ['--undo', relAt, n], null, r);
+      };
+      if (!before) { send('release', [n], done, null, undo, undefined, undefined, { batchRecord: capture }); return; }
+      const repo = S.d.repo;
+      place(item, before).then((ok) => { if (ok) send('release', [n], done, repo, undo, undefined, undefined, { batchRecord: capture }); });
+    }
     window.DASH_APP.control.hear(hear);
     window.DASH_APP.control.idle(clearWait);
-    return { answerRecord, heard, keepFor, hear, captureBtn, takeBtn, fbPlace, fbStart, fbDone, fbSync };
+    return { answerRecord, heard, keepFor, hear, hold, release, releasedAt, releaseTime, captureBtn, takeBtn, fbPlace, fbStart, fbDone, fbSync };
   });
 })();

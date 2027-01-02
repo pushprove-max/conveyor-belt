@@ -92,7 +92,9 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   your yes.
   It also refuses an eleventh open issue while 10 open issues are in `now`. A refusal changes nothing, and its
   message says why. On the Board, **Start now** on a card of Held or Queue sends `control now` for that issue after a
-  second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)).
+  second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)). For an issue held only by
+  `no live benefit`, **Start now** sends `control now` on the first click and offers **Undo**
+  (`control now --undo <UTC time> <issue>...`, which removes it from `now` and `released` without adding a hold).
   If Conveyor splits a card that you started with `control now`, it adds the parts that can start to `now`
   after the waiting requests until the list is full. Parts that wait for another part or do not fit go first in the
   pick order. If you use `control now` to resume a split, the parts keep that priority even if the loop

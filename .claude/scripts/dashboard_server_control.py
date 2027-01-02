@@ -170,11 +170,14 @@ def control_ok(body):
     a, v = body['action'], body['args']
     if a == 'ask-push' and 'setup' in body:
         return False
-    # Order first's release --plain <issue>...: as release; its Undo's hold --released <UTC time> <issue>...: as hold
-    released = a == 'hold' and v[:1] == ['--released']
+    # Order first's release --plain <issue>...: as release; its Undo's hold --released <UTC time> <issue>...: as hold;
+    # a benefit-only release or Start now Undo: release|now --undo <UTC time> <issue>....
+    released = (a == 'hold' and v[:1] == ['--released']) or (a in ('release', 'now') and v[:1] == ['--undo'])
     if released and not (len(v) > 2 and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[1])):
         return False
     n = len(v := v[1:] if a == 'release' and v[:1] == ['--plain'] else v[2:] if released else v)
+    if a == 'now' and released:
+        return 1 <= n <= 50 and all(ISSUE.fullmatch(x) for x in v)
     if a in ('hold', 'release'):  # issue numbers, or one card id of a card with no GitHub issue alone (the Queue page's Select bar; `control hold|release` takes it)
         return (1 <= n <= 50 and all(ISSUE.fullmatch(x) for x in v)) or (n == 1 and body['args'] == v and _base.REDCARD.fullmatch(v[0]) is not None)
     # Each group returns None only for actions it does not handle. A refusal is final.

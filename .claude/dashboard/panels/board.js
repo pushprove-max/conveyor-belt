@@ -23,8 +23,7 @@
 // reason, with a count a group (filtered by the one row over the columns); a group opens and closes, and a long one
 // starts closed. A card held only by you is released as before. One held by a label is not queued by a drag: it
 // offers "Remove the label and queue it" (naming the label), asks once to confirm, then removes the label on GitHub
-// and releases it (POST control unlabel). One a standing rule excludes, with no label to remove, says so and is not
-// queued from here; one a rule skips links to Rules. A card that waits on an open issue it depends on carries
+// and releases it (POST control unlabel). One the no live benefit rule holds can be queued from here (its release lifts the rule); one a rule skips links to Rules. A card that waits on an open issue it depends on carries
 // "Waiting on #N", each issue a link; one released while it
 // still waits says so beside it at once ("Released from hold. Still waits on #N."), as the dependency guard keeps it
 // unpicked. Every card in Held and Queue has "Depends on…": the owner types or picks open issues of the project it
@@ -106,10 +105,12 @@
   // Why an issue is held: the snapshot's reasons, with "you" as the record in force says (a hold or release answered
   // since the snapshot moves the card at once) and the rule that skips it. The snapshot's own "you" is kept as it
   // came: outside says someone outside the project opened the issue.
-  function reasonsOf(x, mine) {
+  function reasonsOf(x, mine, rel) {
     // Keep unknown string kinds so Held Back shows them as Held: reason not known instead of dropping the hold.
-    const base = issues(x.reasons).filter((r) => r && typeof r.kind === 'string' && r.kind && r.kind !== 'you');
-    if (x.rule && !base.some((r) => r.kind === 'rule')) base.push({ kind: 'rule', rule: x.rule });
+    const lifted = Boolean(rel && Object.hasOwn(rel, String(x.issue)) && rel[String(x.issue)]);
+    const st = issues(x.reasons).find((r) => r && r.kind === 'standing');
+    const base = issues(x.reasons).filter((r) => r && typeof r.kind === 'string' && r.kind && r.kind !== 'you' && !(lifted && r.kind === 'standing'));
+    if (x.rule && (!st || x.rule !== st.rule) && !base.some((r) => r.kind === 'rule')) base.push({ kind: 'rule', rule: x.rule });
     if (base.some((r) => r.kind === 'split')) return issues(x.reasons);
     const you = issues(x.reasons).find((r) => r && r.kind === 'you') || { kind: 'you' };
     return mine.has(x.issue) ? [you].concat(base) : base;
@@ -133,7 +134,7 @@
     const own = new Set(issues(d.held).map((x) => x.issue).concat(issues((d.control || {}).held))), mine = c ? new Set(issues(c.held)) : new Set(own);
     applyIssuesNow(d, by, mine, c, ctlAt, nowLine);
     const all = Array.from(by.values());
-    all.forEach((x) => { x.reasons = reasonsOf(x, mine); });
+    all.forEach((x) => { x.reasons = reasonsOf(x, mine, c && c.released && typeof c.released === 'object' ? c.released : null); });
     const free = all.filter((x) => !x.reasons.length);
     const waits = free.filter(waiting);
     const queued = new Set(d.queue.map((x) => x.issue));
@@ -145,7 +146,7 @@
     // gave it (one the page never drew before that answer: queued since its last drawing, or held from another tab),
     // came to its column when the host had that answer (S.ctlAt; none when not known), never at its old snapshot time.
     const at = ctlAt ? new Date(ctlAt).toISOString() : null;
-    const movedAt = (x) => (moved.has(x.issue) ? moved.get(x.issue) : c && (x.reasons.length > 0) !== (reasonsOf(x, own).length > 0) ? at : undefined);
+    const movedAt = (x) => (moved.has(x.issue) ? moved.get(x.issue) : c && (x.reasons.length > 0) !== (reasonsOf(x, own, d.control && d.control.released).length > 0) ? at : undefined);
     const came = (x) => { const t = movedAt(x); return t === undefined ? x : Object.assign({}, x, { since: t }); };
     return { held: all.filter((x) => x.reasons.length).map(came), queue: pinned.concat(queue.filter((x) => !order.includes(x.issue))).map(came), waits };
   }
@@ -198,12 +199,13 @@
   const kinds = (x) => issues(x.reasons).map((r) => r.kind);
   // Its card landed while push is off and is not pushed yet: done, waiting for the push, not held back.
   const notPushed = (x) => issues(x && x.reasons).some((r) => r && r.kind === 'card' && r.notPushed === true);
-  const onlyMine = (x) => kinds(x).length > 0 && kinds(x).every((k) => k === 'you');
+  const isBenefit = (r) => window.DASH_REASONS.isStanding(r, S.ctx && S.ctx.text && S.ctx.text.ruleName);
+  const onlyMine = (x) => { const rs = issues(x.reasons); return rs.length > 0 && rs.every((r) => r.kind === 'you' || isBenefit(r)); };
   // In Held only because it waits on another issue: nobody holds it back.
   const waitsOnly = (x) => kinds(x).length > 0 && kinds(x).every((k) => k === 'waits');
   const labelsOf = (x) => issues(x.reasons).filter((r) => r.kind === 'label').map((r) => r.label);
-  // Removing its labels queues it: nothing holds it but labels (and you, which the removal releases too).
-  const unlabelable = (x) => labelsOf(x).length > 0 && kinds(x).every((k) => k === 'label' || k === 'you');
+  // Removing its labels queues it: nothing holds it but labels (and you or no live benefit, which the removal releases too).
+  const unlabelable = (x) => labelsOf(x).length > 0 && issues(x.reasons).every((r) => r.kind === 'label' || r.kind === 'you' || isBenefit(r));
 
   // The part, and the ids of the tab's panels drawn from it (PANELS): Board is the part's own id.
   const PART = 'board', LOOP = `${PART}-loop`, PUSH = `${PART}-push`;
@@ -299,28 +301,14 @@
   // Control record replies and cross-panel broadcasts live in parts/board-replies.js.
 
   // ---- moving cards between Held and Queue ----
-  // Hold and Queue undo each other.
-  function hold(item) { const n = String(item.issue); send('hold', [n], null, null, (r) => send('release', [n], null, r)); }
-  // Released before a queued card: its place in the order is set while it is still held, and only then is it
-  // released, so a loop that picks between the two never takes it ahead of where it was put. Both name the project
-  // the card was moved in, whichever is picked while the first is out.
-  // A card released while an issue it depends on is open says so beside it at once (S.released), for as long as it
-  // still waits, in the project it was released in: another project picked forgets it.
-  function release(item, before) {
-    const n = String(item.issue), done = () => { if (waitsOf(item).length) S.released.add(item.issue); };
-    const undo = (r) => send('hold', [n], null, r);
-    if (!before) { send('release', [n], done, null, undo); return; }
-    const repo = S.d.repo;
-    place(item, before).then((ok) => { if (ok) send('release', [n], done, repo, undo); });
-  }
-  // A held card dropped on the queue: released when only the owner holds it. A label, a rule or a standing rule is not
-  // undone by a drag: the card says what to do instead.
+  // hold() and release() live in parts/board-replies.js so release() can read its Undo timestamp from the host reply.
+  // A held card dropped on the queue: released when only the owner or the no live benefit rule holds it. A label or a
+  // rule is not undone by a drag: the card says what to do instead.
   function dropOnQueue(item, before) {
     const t = `#${item.issue}`, um = slicesOf(item);
     if (um.length) { say(`${t} is not built itself: it closes when ${um.map((n) => `#${n}`).join(', ')} land. Queue those instead.`); return; }
     if (onlyMine(item)) { release(item, before); return; }
     if (unlabelable(item)) say(`A label holds ${t} (${labelsOf(item).join(', ')}): use "Remove the label and queue it" in the Issue Inspector.`);
-    else if (kinds(item).includes('standing')) say(`A rule of Conveyor's own skips ${t}: you cannot queue it from the Board.`);
     else if (kinds(item).includes('rule')) say(`A rule skips ${t}. To queue it, change the rule in Rules.`);
     else say(`Other holds also keep ${t} held: ${chipsOf(item).join(', ')}.`);
   }
@@ -929,10 +917,10 @@
   // What the parts of this file hold (parts/board-*.js; boot.js loads them before the panels): each is given what
   // it uses from here and from the parts before it, and gives back what the others use.
   const shared = { STEP, KINDS, S, DEPENDS_MAX: window.DASH_APP.DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
-    notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
+    notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, place, shift, button, arm,
     draw, LONG, readOf, meanings, checkTile, clearWait, onMoved: () => { movedVer += 1; } };
   ['board-replies', 'board-rows', 'board-select', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-inspector', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
-  const { answerRecord, captureBtn, takeBtn, fbStart, fbDone, fbSync, pushTests, drawnWhenShown, mergeFree, agedMark, splitNote, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, issueCards, foot, footChanged, filtering, sorted, shape, queueActions, viewParts, chipParts,
+  const { answerRecord, hold, release, captureBtn, takeBtn, fbStart, fbDone, fbSync, pushTests, drawnWhenShown, mergeFree, agedMark, splitNote, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, issueCards, foot, footChanged, filtering, sorted, shape, queueActions, viewParts, chipParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built,
     rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinIds, pinCount, pickState, stateRecord, nowSaid, selKey, selBox, selAll, selDrawn,
     withInspector, ensureSelected, drawInspector, bindInspector, closeDrawer, syncIssuesNow, applyIssuesNow, insertQueued } = shared;

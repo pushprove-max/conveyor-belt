@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh" # ctlset()
 
 # Bugs: the claim reader takes the wrong lines. A `Benefit:` or `Guards:` line that says `Not measured` or `No live
 # case` (any case) must hold the issue (#1 to #4, #12: one claim outside a fence is enough). Prose with no such line
@@ -229,4 +230,90 @@ t_benefitmany() {
     body: "Speed up the cache.\n\nBenefit: Not measured.", author: "c", authorAssociation: "COLLABORATOR", held: true, why: "one of 400 issues with a claim"}
     + if $n == 400 then {held: false, gqlComments: [{by: "o", body: "Benefit approved: 2026-12-02"}], why: "the owner comment on one of 400 issues"} else {} end]')"
   benefitpicked
+}
+# Bugs: an issue held by the rule no live benefit stayed held even after the owner released it (string timestamp or
+# {at, sum} in control.released); control release / control now on an unheld benefit issue refused to date it and
+# warned it was not held; an engine release (CONVEYOR_RELEASEBY) must not lift the rule; a later hold must take the
+# entry out and hold the issue again.
+t_benefitrelease() {
+  local claim=$'Speed up the cache.\n\nBenefit: Not measured.'
+  local list
+  list=$(jq -cn --arg b "$claim" \
+    --argjson i1 "$(issue 1 2026-01-01)" --argjson i2 "$(issue 2 2026-01-02)" \
+    --argjson i3 "$(issue 3 2026-01-03)" --argjson i4 "$(issue 4 2026-01-04)" \
+    --argjson i5 "$(issue 5 2026-01-05)" --argjson i6 "$(issue 6 2026-01-06)" \
+    '[$i1, $i2, $i3, $i4, $i5, $i6] | map(. + {body: $b, benefitYes: false})')
+  setup "$list"
+  local sum; sum=$(printf 'a%.0s' {1..64})
+  ctlset ".held = [4] | .released = {\"1\": \"2026-12-01T00:00:00Z\", \"2\": {at: \"2026-12-02T00:00:00Z\", sum: \"$sum\"}}"
+  # #1 (legacy timestamp string) and #2 ({at, sum}) are lifted; #3, #4, #5, #6 stay skipped.
+  fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map([.number, .rule]) | sort_by(.[0])"'
+  [ "$(cat "$T/$CASE/run.out")" = '[[1,null],[2,null],[3,"no live benefit"],[4,"no live benefit"],[5,"no live benefit"],[6,"no live benefit"]]' ] \
+    || fail "unexpected upnext rules before release: $(cat "$T/$CASE/run.out")"
+  # Engine release of #4 does not write released, so NOBENEFIT still holds #4.
+  CONVEYOR_RELEASEBY=retry loop control release 4 >/dev/null || fail "engine release 4 failed"
+  [ "$(jq -c '.released["4"] // null' "$ST/control.json")" = null ] || fail "engine release wrote released[4]: $(cat "$ST/control.json")"
+  fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map(select(.number == 4) | .rule)"'
+  [ "$(cat "$T/$CASE/run.out")" = '["no live benefit"]' ] || fail "engine release lifted NOBENEFIT on #4: $(cat "$T/$CASE/run.out")"
+  # Owner release of unheld benefit issue #5 dates released with no "not held" warning and lets pick --dry pick it.
+  local err rc=0 at5
+  err=$(loop control release 5 2>&1 >/dev/null) || rc=$?
+  [ "$rc" = 0 ] && [ -z "$err" ] || fail "owner release 5 failed (rc=$rc): $err"
+  at5=$(jq -r '.released["5"] | if type == "object" then .at else . end // empty' "$ST/control.json")
+  [ -n "$at5" ] || fail "owner release 5 did not date released[5]: $(cat "$ST/control.json")"
+  fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map(select(.number == 5) | .rule)"'
+  [ "$(cat "$T/$CASE/run.out")" = '[null]' ] || fail "owner release 5 did not lift NOBENEFIT: $(cat "$T/$CASE/run.out")"
+  # A second release on already-released #5 does not call openissues, warns it is not held, and does not call shutback.
+  printf '%s\n' '{"card":"c20270101T000000-p-5","issue":5,"step":"closed","result":"ok","reason":"shut by owner","time":"2027-01-01T00:00:00Z"}' >> "$ST/ended.jsonl"
+  err=$(loop control release 5 2>&1 >/dev/null) || rc=$?
+  [ "$rc" = 0 ] && [[ $err == *'#5 is not held in this record'* ]] \
+    || fail "second release 5 should warn not held (rc=$rc): $err"
+  [ ! -e "$ST/retried.jsonl" ] || ! jq -e 'select(.issue == 5)' "$ST/retried.jsonl" >/dev/null \
+    || fail "second release 5 retried a shut card: $(cat "$ST/retried.jsonl")"
+  # release --undo removes released[5] without adding 5 to held, restoring NOBENEFIT only.
+  loop control release --undo "$at5" 5 >/dev/null || fail "release --undo 5 failed"
+  [ "$(jq -c '[(.held | index(5) != null), (.released["5"] // null)]' "$ST/control.json")" = '[false,null]' ] \
+    || fail "release --undo 5 did not clear released[5] without holding: $(cat "$ST/control.json")"
+  fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map(select(.number == 5) | .rule)"'
+  [ "$(cat "$T/$CASE/run.out")" = '["no live benefit"]' ] || fail "release --undo 5 did not restore NOBENEFIT: $(cat "$T/$CASE/run.out")"
+  # Guarded release --undo refuses when another tab held and re-released #5 with a newer time, keeping that release.
+  ctlset '.held = [] | .released["5"] = "2026-12-03T00:00:00Z"'
+  rc=0; err=$(loop control release --undo "$at5" 5 2>&1 >/dev/null) || rc=$?
+  [ "$rc" = 2 ] && [ "$(jq -r '.released["5"]' "$ST/control.json")" = '2026-12-03T00:00:00Z' ] \
+    || fail "stale release --undo 5 did not refuse and keep newer release (rc=$rc): $err $(cat "$ST/control.json")"
+  # Guarded release --undo refuses when another tab holds #5, keeping #5 held.
+  ctlset '.held = [5] | .released["5"] = "2026-12-03T00:00:00Z"'
+  rc=0; err=$(loop control release --undo 2026-12-03T00:00:00Z 5 2>&1 >/dev/null) || rc=$?
+  [ "$rc" = 2 ] && [ "$(jq -c '[(.held | index(5) != null), .released["5"]]' "$ST/control.json")" = '[true,"2026-12-03T00:00:00Z"]' ] \
+    || fail "release --undo 5 on held issue did not refuse (rc=$rc): $err $(cat "$ST/control.json")"
+  # Single-issue control now on unheld benefit issue #6 reads open issues once, dates released, and adds #6 to now.
+  : > "$T/$CASE/gh.calls"
+  fx_in 'openissues() { echo x >> "$T/$CASE/gh.calls"; cat "$STUB/issues.json"; }; control now 6 >/dev/null; wc -l < "$T/$CASE/gh.calls"'
+  [ "$(tr -d ' ' < "$T/$CASE/run.out")" = 1 ] \
+    || fail "control now 6 read open issues $(cat "$T/$CASE/run.out") times, want 1"
+  [ "$(jq -c '[(.released["6"] != null), (.now | index(6) != null)]' "$ST/control.json")" = '[true,true]' ] \
+    || fail "owner control now 6 did not date released and add to now: $(cat "$ST/control.json")"
+  # now --undo removes #6 from now, nowSince, nowAt and released without adding a hold; refuses if stale, held or not in now.
+  local at6
+  at6=$(jq -r '.released["6"] | if type == "object" then .at else . end // empty' "$ST/control.json")
+  [ "$at6" = "$(jq -r '.nowSince["6"] // empty' "$ST/control.json")" ] \
+    || fail "owner control now 6 wrote different released and nowSince times: $(cat "$ST/control.json")"
+  rc=0; err=$(loop control now --undo 2026-12-03T00:00:00Z 6 2>&1 >/dev/null) || rc=$?
+  [ "$rc" = 2 ] && [ "$(jq -c '[(.now | index(6) != null), (.released["6"] != null)]' "$ST/control.json")" = '[true,true]' ] \
+    || fail "stale now --undo 6 did not refuse (rc=$rc): $err $(cat "$ST/control.json")"
+  loop control now --undo "$at6" 6 >/dev/null || fail "now --undo 6 failed"
+  [ "$(jq -c '[(.held | index(6) != null), (.now | index(6) != null), (.nowSince["6"] // null), (.nowAt["6"] // null), (.released["6"] // null)]' "$ST/control.json")" = '[false,false,null,null,null]' ] \
+    || fail "now --undo 6 did not clear now and released without holding: $(cat "$ST/control.json")"
+  fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map(select(.number == 6) | .rule)"'
+  [ "$(cat "$T/$CASE/run.out")" = '["no live benefit"]' ] || fail "now --undo 6 did not restore NOBENEFIT: $(cat "$T/$CASE/run.out")"
+  # now --undo refuses when #6 is no longer in now, keeping a newer release.
+  ctlset '.held = [] | .now = [] | .released["6"] = "2026-12-03T00:00:00Z"'
+  rc=0; err=$(loop control now --undo 2026-12-03T00:00:00Z 6 2>&1 >/dev/null) || rc=$?
+  [ "$rc" = 2 ] && [ "$(jq -r '.released["6"]' "$ST/control.json")" = '2026-12-03T00:00:00Z' ] \
+    || fail "now --undo 6 when not in now did not refuse (rc=$rc): $err $(cat "$ST/control.json")"
+  # A later hold removes released[5] and holds #5 for NOBENEFIT again.
+  loop control hold 5 >/dev/null || fail "control hold 5 failed"
+  [ "$(jq -c '.released["5"] // null' "$ST/control.json")" = null ] || fail "hold 5 kept released[5]: $(cat "$ST/control.json")"
+  fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map(select(.number == 5) | .rule)"'
+  [ "$(cat "$T/$CASE/run.out")" = '["no live benefit"]' ] || fail "hold 5 did not restore NOBENEFIT: $(cat "$T/$CASE/run.out")"
 }

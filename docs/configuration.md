@@ -2934,6 +2934,10 @@ line), a code fence in a quote (a `>` line that opens a fence), or a carriage re
 does not count, and a claim in such an issue holds it, also in a code fence. The loop's log names the line. Use the
 label for a yes there. One of these releases the issue:
 
+- Your release of the issue: releasing it on the Board or running `conveyor.sh control release <issue>` writes an
+  entry in `released` of the control record, which lifts the rule (an earlier release counts too). A release by the
+  engine itself does not write an entry and does not lift the rule. A later hold removes the entry, so the rule holds
+  the issue again.
 - A comment by the owner with an approval line. Conveyor reads the newest 100 comments. A comment that someone edited
   does not count, because each account that can write to the repository can edit any comment. To approve again, add
   a new comment.

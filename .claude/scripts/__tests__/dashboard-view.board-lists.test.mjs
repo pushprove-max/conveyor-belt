@@ -3,7 +3,7 @@
 // drag onto the Queue under a sort, the parents' rows on Umbrellas after a count was pressed, and the lanes of a check
 // run. Shared setup: dashboard-view.helpers.mjs (full(): the page's data) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { cases, boot, html, read, panel, deliver, full, queueCards, next, settle, bcard, column, inCol, dragTo, clone, OPEN, P, T0, iso } from './dashboard-view.helpers.mjs';
+import { cases, boot, html, read, panel, deliver, full, queueCards, next, settle, bcard, column, inCol, dragTo, clone, record, act, note, OPEN, P, T0, iso } from './dashboard-view.helpers.mjs';
 import { v2, shown, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -352,4 +352,97 @@ test('Board: landed-open issues show Landed, open for 1 item(s) across lists, an
   assert.match(rulesPanel.querySelector('[data-issue="84"]').textContent, /Skipped by a rule/);
   const forecast = shown(w, 'rules-produce');
   assert.equal(forecast.querySelector('[data-figure="skipped"] .rules-big').textContent, '1', 'only the named rule skip counts');
+});
+
+// Bug it catches (#4976): a no live benefit issue listed in both open.held (standing) and skipped (rule) could not be
+// dragged or released from the Board, showed "cannot queue"/"prevents queuing" refusal text, did not move to Up Next
+// when control.released gained it, and its Undo added an owner hold instead of sending guarded release --undo; an issue
+// held by the configured awaiting-deploy label (which upnext() skips before assigning a rule) stays label-held.
+test('Board: a no live benefit issue releases by drag, Inspector and guarded Undo, and a label hold stays label-held', async () => {
+  const d = full(), data = d.panels.board.data, open = clone(OPEN);
+  open.held = [
+    { issue: 4879, title: 'Benefit only', url: `${P}/4879`, reasons: [{ kind: 'standing', rule: 'no live benefit' }] },
+    { issue: 4880, title: 'Label held', url: `${P}/4880`, reasons: [{ kind: 'label', label: 'awaiting-deploy' }] },
+  ];
+  open.issues = open.held.map(({ issue, title, url }) => ({ issue, title, url, labels: [] }));
+  data.open = open;
+  data.queue = [{ issue: 20, title: 'Ready', url: `${P}/20` }];
+  data.held = [];
+  data.waits = [];
+  data.skipped = [
+    { issue: 4879, title: 'Benefit only', url: `${P}/4879`, rule: 'no live benefit' },
+  ];
+  data.control.held = [];
+  data.control.released = {};
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, d);
+  assert.doesNotMatch(shown(w, 'board').textContent, /cannot queue it from the Board|prevents queuing from the Board/);
+  // Label-held issue: keeps the label hold named, offers Remove the label, and drag refuses with the label message.
+  bcard(w, 4880).click();
+  const insp80 = shown(w, 'board').querySelector('.board-inspector[data-issue="4880"]');
+  assert.match(insp80.textContent, /Held by a label: awaiting-deploy/);
+  assert.doesNotMatch(insp80.textContent, /No live benefit is stated/);
+  assert.ok(act(insp80, 'unlabel'));
+  assert.equal(act(insp80, 'release'), null);
+  dragTo(w, bcard(w, 4880), bcard(w, 20));
+  assert.match(note(w), /A label holds #4880 \(awaiting-deploy\)/);
+  assert.equal(w.posts.filter((p) => p.url === 'control').length, 0);
+  // Benefit only: Inspector shows the requested text, Release hold and Start now, with no refusal text.
+  bcard(w, 4879).click();
+  const insp79 = shown(w, 'board').querySelector('.board-inspector[data-issue="4879"]');
+  assert.match(insp79.textContent, /No live benefit is stated\. Release it to build it anyway\./);
+  assert.doesNotMatch(insp79.textContent, /cannot queue|prevents queuing/);
+  assert.ok(act(insp79, 'release'));
+  assert.ok(act(insp79, 'now'));
+  // Dragging #4879 to Up Next sends release and moves it out of Held Back once control.released includes it.
+  const relAt = iso(T0 + 1000);
+  w.reply = record({ held: [], released: { 4879: relAt } }, T0 + 1000);
+  dragTo(w, bcard(w, 4879), column(w, 'queue'));
+  await settle(); await settle();
+  const sent = w.posts.filter((p) => p.url === 'control').map((p) => p.body);
+  assert.deepEqual(sent.map((b) => [b.action, b.args]), [['release', ['4879']]]);
+  assert.ok(inCol(w, 'queue').includes(4879), 'released benefit issue moves to Up Next');
+  assert.equal(inCol(w, 'held').includes(4879), false);
+  // Undo sends guarded release --undo <at> 4879 (never hold) and moves it back to Held Back with no owner hold.
+  w.reply = record({ held: [], released: {} }, T0 + 2000);
+  shown(w, 'board').querySelector('.board-note [data-act="undo"], .board-note button').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [['release', ['4879']], ['release', ['--undo', relAt, '4879']]]);
+  assert.ok(inCol(w, 'held').includes(4879), 'Undo moves the issue back to Held Back');
+  assert.doesNotMatch(bcard(w, 4879).textContent, /Held by you/);
+  // One-click Start now in Inspector sends control now in one click and Undo sends guarded now --undo <at> 4879.
+  w.posts.length = 0;
+  const nowAt = iso(T0 + 3000);
+  w.reply = record({ held: [], now: [4879], nowSince: { 4879: nowAt }, nowAt: { 4879: 1 }, released: { 4879: nowAt } }, T0 + 3000);
+  act(shown(w, 'board').querySelector('.board-inspector[data-issue="4879"]'), 'now').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [['now', ['4879']]]);
+  w.reply = record({ held: [], now: [], nowSince: {}, nowAt: {}, released: {} }, T0 + 4000);
+  shown(w, 'board').querySelector('.board-note [data-act="undo"], .board-note button').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [['now', ['4879']], ['now', ['--undo', nowAt, '4879']]]);
+  assert.ok(inCol(w, 'held').includes(4879), 'Start now Undo moves the issue back to Held Back');
+  assert.doesNotMatch(bcard(w, 4879).textContent, /Held by you/);
+  // Multiple selection with only #4879 sends now --batch in one click and Undo sends guarded now --undo <at> 4879.
+  w.posts.length = 0;
+  bcard(w, 4879).querySelector('.sel-box').click();
+  const selAt = iso(T0 + 5000);
+  w.reply = {
+    ok: true,
+    status: 200,
+    headers: { get: (k) => (k.toLowerCase() === 'x-answered-at' ? selAt : null) },
+    text: () => Promise.resolve(JSON.stringify({
+      record: { ...d.panels.board.data.control, held: [], now: [4879], nowSince: { 4879: selAt }, nowAt: { 4879: 2 }, released: { 4879: selAt } },
+      results: [{ id: '4879', state: 'accepted', reason: 'accepted' }],
+    })),
+  };
+  shown(w, 'board').querySelector('.board-selbar [data-act="sel-now"]').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [['now', ['--batch', '4879']]]);
+  w.reply = record({ held: [], now: [], nowSince: {}, nowAt: {}, released: {} }, T0 + 6000);
+  shown(w, 'board').querySelector('.board-note [data-act="undo"], .board-note button').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [['now', ['--batch', '4879']], ['now', ['--undo', selAt, '4879']]]);
+  assert.ok(inCol(w, 'held').includes(4879), 'selection Start now Undo moves the issue back to Held Back');
+  assert.doesNotMatch(bcard(w, 4879).textContent, /Held by you/);
 });

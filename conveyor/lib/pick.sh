@@ -32,12 +32,14 @@
 # before (unless the control record's rule "visible changes need the owner's yes" is off), and is left out of the list unless it is asked for whole, like a held one.
 # The benefit check (BENEFIT, jq: benefitwait, lib/benefit.sh) holds an issue for the owner's yes on its benefit: a
 # line of its text, outside a code fence, starts `Benefit:` or `Guards:` and says `Not measured` or `No live case`, and
-# it has no benefitYes (benefityes(), lib/benefit.sh): an approval line in the owner's comment, the label
+# it has neither an entry in the control record's `released` (the owner's release: the Board or `control release`, never
+# an engine release with CONVEYOR_RELEASEBY) nor benefitYes (benefityes(), lib/benefit.sh): an approval line in the
+# owner's comment, the label
 # `benefit-approved` the owner added, or an approval line in a text no other account saved such a line in. A
 # collaborator or member (OPENEDBY's collaborator) can write or edit an issue's text, so a line alone is no yes. A
 # `Visible change approved:` line is no yes to the benefit, and the rule "visible changes need the owner's yes" does
 # not turn it off. Such an issue gets the rule NOBENEFIT, as the run names it; the Board shows it as a rule of
-# Conveyor's own (snapshot.sh), not one of Rules.
+# Conveyor's own (snapshot.sh) that the owner can release from the Board, not one of Rules.
 NOBENEFIT='no live benefit'
 : "$NOBENEFIT" # Used by pickserver.sh and snapshot.sh.
 # A run limited by --only that finds nothing to pick hears `wait` when an issue of its list is held, waits or

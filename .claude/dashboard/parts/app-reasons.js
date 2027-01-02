@@ -28,5 +28,7 @@
   }
   // Whether reason r is a rule or standing skip that names a rule.
   const isNamedRule = (r, ruleName) => Boolean(r && (r.kind === 'rule' || r.kind === 'standing') && namedRule(r, ruleName));
-  globalThis.DASH_REASONS = { UNKNOWN_REASON, LANDED_OPEN_GROUP, holdTitles, holdOrigin, landedOpenCount, landedOpenText, namedRule, isNamedRule };
+  // Whether reason r is a standing rule skip (no live benefit) that names a rule.
+  const isStanding = (r, ruleName) => Boolean(r && r.kind === 'standing' && isNamedRule(r, ruleName));
+  globalThis.DASH_REASONS = { UNKNOWN_REASON, LANDED_OPEN_GROUP, holdTitles, holdOrigin, landedOpenCount, landedOpenText, namedRule, isNamedRule, isStanding };
 })();

@@ -568,7 +568,9 @@ the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed s
 - A claim is a line that starts with `Benefit:` or `Guards:` and a space, and says `Not measured` or `No live case`
   in any case. `benefitmarked()` marks the code fences with `unfenced()` (`lib/issueform.sh`, which runs the
   one fence reader, `pylib/fences.py`), and a claim in
-  a fence does not count. An issue with a claim is held until it gets `benefitYes`.
+  a fence does not count. An issue with a claim is held until the control record's `released` has an entry for it
+  (the owner's release: the Board or `control release`, never an engine release with `CONVEYOR_RELEASEBY`) or it gets
+  `benefitYes`. A later hold removes the entry, so the rule holds the issue again.
 - `benefityes()` asks GitHub about each issue with a claim, in one GraphQL question: its text and edit history, its
   newest 100 comments and its newest 100 label changes. The owner is the account gh is signed in as, the
   repository's owner and each login of the pack's `owners` list. An approval line starts with `Benefit approved:`
