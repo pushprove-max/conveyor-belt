@@ -6937,7 +6937,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   **Filed & Landed** and **Dismissed** keep their existing order: store order when unpaged within the snapshot limit,
   or newest first when paged or over that limit. If results change between pages (for example, a performance profile
   expires), reload page 1 before moving further. Filter open findings by condition or search their text.
-  **Show 50 more** adds 50 rows.
+  Each page shows up to 50 findings. **Previous** and **Next** replace the visible page (the bar also shows the range, such as `1–50 of 51`).
   With all projects in **Show**, you can read findings across projects. Pick one project to run an audit or change a finding.
 - **Security** (`audit=security`, or legacy `view=security`) checks a pinned commit for injection, access-control, path, URL, decoding, verification, CI privilege and exposed-secret issues.
   Choose one project and enter an optional area path. Select **Run Security audit** twice to start a scan.
@@ -7095,7 +7095,7 @@ The `SKIP` ledger keeps a pair out of later reviews until its evidence fingerpri
 If the coverage banner says the scan stopped at a limit, the remaining groups still need review.
 
 After a fix lands, run the audit's [`verify` command](commands.md). Read the **Verification** column in **Filed & Landed**.
-**Show 50 more** moves the focus to the first new row, even when **Show** lists all projects.
+**Previous** and **Next** move focus to the first finding on the new page, or to the first enabled pager button when no finding row is shown, even when **Show** lists all projects.
 **Verified** means the check found no match in the original symbols or the guard accepted both saved and
 current inputs. **Still present** means the problem remains. **Could not verify** means the check lacked
 evidence or could not finish. A finding stays open if a later scan leaves it out.
