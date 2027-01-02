@@ -115,8 +115,8 @@ class SnapshotPanelsAuditsTest(unittest.TestCase):
             self.assertEqual(unheld_why, "")
 
     # Bug it catches (#4975): auditpage.read omitted lastScanId on paginated list reads (so the Board could not
-    # confirm findings.json matched the finished run), and tabs.revisions omitted *.facts / *.usage from hs so
-    # the real panel=heals reader served cached heals data instead of updated coverage and usage.
+    # confirm findings.json matched the finished run), and tabs.revisions omitted *.facts / *.usage from hs or
+    # assemble.py dropped hs from panel=heals's cache key, serving cached heals data instead of updated coverage/usage.
     def test_auditpage_reports_last_scan_id_and_heals_panel_tracks_facts_and_usage(self):
         from unittest import mock
 
@@ -144,27 +144,36 @@ class SnapshotPanelsAuditsTest(unittest.TestCase):
             with open(facts_path, "w", encoding="utf-8") as fh:
                 fh.write('{"scannedFiles": 10}')
 
-            def read_heals():
+            def read_live(*, write=False):
                 with mock.patch.object(procs, "kill0", return_value=True):
                     rc, out, err = asmfix.run_in(st, [*args, "panel=live"])
                     self.assertEqual(rc, 0, err[-2000:])
                     live_doc = json.loads(out)
-                    with open(os.path.join(st, "snapshot.live.json"), "w", encoding="utf-8") as fh:
-                        json.dump(live_doc, fh)
+                    if write:
+                        with open(os.path.join(st, "snapshot.live.json"), "w", encoding="utf-8") as fh:
+                            json.dump(live_doc, fh)
+                    return live_doc["partRevs"]["heals"]
+
+            def read_heals():
+                with mock.patch.object(procs, "kill0", return_value=True):
                     rc, out, err = asmfix.run_in(st, [*args, "panel=heals"])
                     self.assertEqual(rc, 0, err[-2000:])
-                    return live_doc["partRevs"]["heals"], json.loads(out)["selfheals"]["leaks"]
+                    return json.loads(out)["selfheals"]["leaks"]
 
-            rev1, leaks1 = read_heals()
+            rev1 = read_live(write=True)
+            leaks1 = read_heals()
             self.assertEqual(leaks1["coverage"]["scannedFiles"], 10)
             self.assertEqual(leaks1["run"]["cost"]["freshness"], "waiting")
             self.assertEqual(leaks1["run"]["cost"]["attempts"], 0)
 
+            # Leave snapshot.live.json pinned at rev1 so dropping hs from assemble.py's cache key fails here.
             with open(facts_path, "w", encoding="utf-8") as fh:
                 fh.write('{"scannedFiles": 120}')
-            rev2, leaks2 = read_heals()
+            leaks2 = read_heals()
+            self.assertEqual(leaks2["coverage"]["scannedFiles"], 120,
+                             "panel=heals must publish updated .facts via hs even while snapshot.live.json is stale")
+            rev2 = read_live()
             self.assertNotEqual(rev1, rev2, "coverage .facts change must bump heals revision")
-            self.assertEqual(leaks2["coverage"]["scannedFiles"], 120, "panel=heals must publish updated .facts")
 
             auditcost.update_usage(acts, scan_id, {
                 "attemptId": "w1.m0.t1",
@@ -176,11 +185,13 @@ class SnapshotPanelsAuditsTest(unittest.TestCase):
                 "time": AT,
                 "usage": {"input": 1000, "write": 0, "write1h": 0, "read": 0, "output": 100},
             })
-            rev3, leaks3 = read_heals()
-            self.assertNotEqual(rev2, rev3, "live .usage change must bump heals revision")
-            self.assertIsNotNone(leaks3["run"].get("cost"), "panel=heals must publish updated .usage cost")
+            leaks3 = read_heals()
+            self.assertIsNotNone(leaks3["run"].get("cost"),
+                                 "panel=heals must publish updated .usage cost via hs even while snapshot.live.json is stale")
             self.assertEqual(leaks3["run"]["cost"]["freshness"], "live")
             self.assertEqual(leaks3["run"]["cost"]["attempts"], 1)
+            rev3 = read_live()
+            self.assertNotEqual(rev2, rev3, "live .usage change must bump heals revision")
 
 
 if __name__ == "__main__":

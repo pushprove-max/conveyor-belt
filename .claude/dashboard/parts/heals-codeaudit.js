@@ -61,7 +61,6 @@
     if (typeof raw.findingsRev === 'string' && raw.findingsRev) data.findingsRev = raw.findingsRev;
     if (typeof raw.laggingRunId === 'string' && raw.laggingRunId) {
       data.laggingRunId = raw.laggingRunId;
-      data.laggingRequiresScanId = raw.laggingRequiresScanId !== false;
     }
     data.listed = data.open;
     data.counts = { ...raw.resourceCounts, ...raw.signalCounts };
@@ -842,7 +841,7 @@
     }
     const { tiles, tabs } = inst.nav.controls([data]);
     const out = [topBarEl(inst, x, data, m.now)];
-    const prior = pending || isRunning(data.run) || data.run?.awaitingResults;
+    const prior = pending || isRunning(data.run) || data.run?.awaitingResults || data.run?.previousResults;
     if (!pending && (data.run || data.coverage)) {
       const summary = coverage().summary(inst.deps.S, data.run, data.coverage, x, skippedLabel, {
         audit: inst.cfg.prefix,
@@ -852,7 +851,8 @@
       });
       out.push(summary);
     }
-    if (prior && (data.open.length || data.filed.length || data.dismissed.length || data.unjudged?.length)) {
+    const hasResults = totalOf(data, 'open') + totalOf(data, 'filed') + totalOf(data, 'dismissed') > 0;
+    if (prior && (hasResults || data.unjudged?.length)) {
       out.push(h('p', 'sh-hint', 'Previous audit results'));
     }
     out.push(tiles);
@@ -870,7 +870,6 @@
     } else {
       out.push(tabs);
     }
-    const hasResults = totalOf(data, 'open') + totalOf(data, 'filed') + totalOf(data, 'dismissed') > 0;
     const unjudgedBannerEl = window.DASH_APP.use('heals-unjudged', { arr, str, fin, mp, modelsOf, draftKey, redrawNow, coverage, actionsOf });
     const unjudged = unjudgedBannerEl(inst, x, data, { showProgress: pending || prior || !coverage().showsPairs(data.run, data.coverage), hasResults });
     if (unjudged) out.push(unjudged);

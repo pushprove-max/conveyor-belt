@@ -230,6 +230,12 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     return true;
   }
 
+  function acceptsLagging(runId, run, lastScanId) {
+    if (!runId) return true;
+    const accepts = window.DASH_APP.auditStart?.acceptsScanId;
+    return typeof accepts === 'function' ? accepts(run, lastScanId) : lastScanId === runId;
+  }
+
   function ensureAllPage(state, compare) {
     const runSerial = state.serial;
     state.inFlight = runSerial;
@@ -246,7 +252,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
           const r = item.value;
           if (!validPage(r, 1, null, null, 0)) { firstErr ||= new Error('Invalid findings page.'); return; }
           if (st.data.laggingRunId) {
-            if (st.data.laggingRequiresScanId !== false && r.lastScanId !== st.data.laggingRunId) {
+            if (!acceptsLagging(st.data.laggingRunId, st.data.run, r.lastScanId)) {
               firstErr ||= new Error('Results for this run are not saved yet.');
               return;
             }
@@ -392,7 +398,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     return { shown, more, total: state.total, pending: false };
   }
 
-  function page(rows, repo = ALL_KEY, revision = '', laggingRunId = '', laggingRequiresScanId = true) {
+  function page(rows, repo = ALL_KEY, revision = '', laggingRunId = '', laggingRun = null) {
     let state = pages.get(repo);
     if (!state || state.revision !== revision) {
       const number = state?.number || 1;
@@ -424,7 +430,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
             if (pages.get(repo) !== state) return;
             if (!validPage(result, number, null, null, 0)) throw new Error('Invalid findings page.');
             if (expectedRevision && result.revision !== expectedRevision) throw changedError();
-            if (laggingRunId && laggingRequiresScanId && result.lastScanId !== laggingRunId) {
+            if (laggingRunId && !acceptsLagging(laggingRunId, laggingRun, result.lastScanId)) {
               throw new Error('Results for this run are not saved yet.');
             }
             if (laggingRunId) {
@@ -473,7 +479,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     const rev = data.findingsRev;
     const rows = rev ? [] : ui.tab === 'open'
       ? inst.filter(data.open, ui.cond, ui.query, ui.showDisputed, data.priorities) : data[ui.tab];
-    const view = page(rows, x.repo, rev, data.laggingRunId || '', data.laggingRequiresScanId !== false);
+    const view = page(rows, x.repo, rev, data.laggingRunId || '', data.run || null);
     if (view.result) applyResultMeta(data, view.result);
     return view;
   }
