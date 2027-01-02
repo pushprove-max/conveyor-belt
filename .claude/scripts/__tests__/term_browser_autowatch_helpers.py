@@ -641,16 +641,21 @@ def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
         tc.assertFalse(pending_root.exists())
         tc.assertFalse(any(e.path == str(oc_deny_html.resolve()) for e in rec.watch_tasks.values()))
 
-        # E11: Pending snapshot lock shares the engine's conveyor.pylib.locks.held() flock on pending.lock.
+        # E11: Pending snapshot lock delegates to the engine's conveyor.pylib.locks.held() flock on pending.lock.
         from conveyor.pylib import locks as engine_locks
         aw_dir = h.runtime_dir / 'autowatch'
+        lock_path = aw_dir / 'pending.lock'
         with (
+            mock.patch.object(engine_locks, 'held', wraps=engine_locks.held) as spy_held,
             auto_watch_mod._pending_lock(aw_dir),
-            tc.assertRaises(BlockingIOError),
-            engine_locks.held(aw_dir / 'pending.lock', wait=False),
         ):
-            pass
-        with engine_locks.held(aw_dir / 'pending.lock', wait=False):
+            tc.assertEqual(spy_held.call_args_list, [mock.call(lock_path)])
+            with (
+                tc.assertRaises(BlockingIOError),
+                engine_locks.held(lock_path, wait=False),
+            ):
+                pass
+        with engine_locks.held(lock_path, wait=False):
             pass
 
         # F1: Pending snapshot writes delegate to login_common.write_private_json (mode 0600),
