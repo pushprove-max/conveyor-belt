@@ -485,7 +485,8 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   and **Sign in**. Click a drop-down field once to see its choices, before or after you scroll down or across the
   page. The menu opens at the clicked spot and updates that field. Disabled fields do not open a menu. Scroll the
   list and click a choice, or use the arrow keys and press Enter. Press Escape or click outside the list to cancel.
-  Date, time and color fields open a picker at the field.
+  Date, time and color fields open a picker at the field. When a page control such as a scroll button paints over a
+  field, including by flex or grid `order`, the click goes to that control instead of opening the picker or menu.
 - **Browser menu** (⋯) shows **Profile**, **Picture format**, **Open automatically**, the viewport switch, **Clear browsing data**,
   **Close browser** (frees browser memory while keeping the profile), and **Install browser** when Chromium is absent.
 - On a desktop, **Snapshot**, **Annotate** and **Downloads** sit beside the address. **Downloads** shows the
