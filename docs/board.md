@@ -7055,9 +7055,15 @@ Cards show **2/2 Confirmed** (green), **Disputed by Skeptic** (amber, with the v
 **Not cross-checked** (when the Skeptic refuses, times out or fails). When disputed findings exist, use
 **Show Disputed (N)** (**Disputed** in **Performance**) in the filter bar to show or hide them. Disputed findings stay in **Open** so you can dismiss,
 **File held** or **File & queue** them.
-**Review incomplete** shows each candidate’s `path:line`, detector, cause and model. The watermark stays on hold.
-Select one or more candidates, choose a model and confirm **Retry selected** for the revision shown.
-**Continue** uses the original model for all remaining pairs. **Dismiss** hides a candidate locally.
+**Review incomplete** sits below the tabs and shows the unjudged count, cause, and watermark hold.
+When verified results exist, it starts collapsed with **Show N outstanding** so results stay reachable without scrolling past every item.
+Expand it to inspect each candidate’s endpoints, `path:line`, detector, cause and model.
+**Retry selected** uses the displayed alternate (or your chosen model) for selected IDs without changing saved defaults.
+**Continue** uses the saved model for remaining work (Security supports retrying selected IDs only).
+Your toggle, focus, selection, and chosen model persist across refreshes for the same run and clear when the run changes.
+When no open findings remain but filed findings exist, the empty state links to **Filed & Landed** and reports any incomplete coverage.
+**View findings** jumps to the results clear of the sticky header.
+**Dismiss** hides a candidate locally.
 Click **Stop audit** twice to stop. The button stays **Stopping…** until the build machine confirms the run
 ended or reports a failure. Elapsed time stops at the recorded end, and the Board keeps checking active runs
 while the audit tab is visible (including **Commit Patterns**). It pauses checks while the tab is hidden,

@@ -487,9 +487,17 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
   Object.assign(audit.coverage, { handledGroups: 0, reviewedGroups: 13, remainingGroups: 2 });
   for (const width of [1280, 660, 390]) {
     resizeTo(w2, width, 800);
-    if (width === 1280) deliver(w2, retryData);
-    else next(w2, clone(retryData));
+    if (width === 1280) {
+      deliver(w2, retryData);
+      const folded = w2.document.querySelector('.sh-unjudged');
+      assert.equal(folded.querySelector('[data-act="ssot-unjudged-toggle"]').getAttribute('aria-expanded'), 'false', 'starts collapsed beside verified findings');
+      assert.equal(folded.querySelectorAll('.mp-row').length, 0, 'hides picker while collapsed');
+      assert.equal(folded.querySelectorAll('.sh-unjudged-item').length, 0, 'hides candidate rows while collapsed');
+      assert.match(folded.textContent, /Retry selected uses .* \(alternate\) for selected IDs\. Continue uses original for remaining work\./);
+      folded.querySelector('[data-act="ssot-unjudged-toggle"]').click();
+    } else next(w2, clone(retryData));
     const box = w2.document.querySelector('.sh-unjudged');
+    assert.equal(box.querySelector('[data-act="ssot-unjudged-toggle"]').getAttribute('aria-expanded'), 'true', `stays expanded at ${width}`);
     assert.equal(box.querySelectorAll('.mp-row').length, 1, `one picker at ${width}`);
     assert.match(w2.document.querySelector('.audit-coverage').textContent, /Reviewed 13 of 15 pairs/);
     assert.doesNotMatch(box.textContent, /13 of 15 reviewed/, 'retry panel does not repeat summary progress');
@@ -541,6 +549,8 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
   assert.deepEqual(controlPosts(w2).map(post => post.args.slice(4)), [audit.unjudged.map(u => u.pairId)]);
   audit.run = { ...audit.run, id: 'abcdef123456' };
   next(w2, clone(retryData));
+  assert.equal(w2.document.querySelector('.sh-unjudged [data-act="ssot-unjudged-toggle"]').getAttribute('aria-expanded'), 'false', 'new run resets fold beside dismissed results');
+  w2.document.querySelector('.sh-unjudged [data-act="ssot-unjudged-toggle"]').click();
   assert.equal(w2.document.querySelectorAll('.sh-unjudged input:checked').length, 0, 'new run clears selection');
   w2.document.querySelectorAll('[data-act="ssot-unjudged-dismiss"]')[1].click();
   const banner = w2.document.querySelector('.sh-unjudged');
@@ -690,4 +700,243 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
   assert.match(covAfter.textContent, /40 interrupted\./);
   assert.match(covAfter.textContent, /175 never submitted\./);
   assert.match(covAfter.textContent, /Invalid outputs1.*Interrupted40.*Never submitted175/);
+});
+
+test('Code Audits #4970: compact unjudged fold keeps findings reachable, preserves state across refresh, and points to filed results', async () => {
+  const mkSnap = (unjudged, open, filed = [], runPatch = {}) => {
+    const d = full();
+    d.panels.declined.data.heals = [{
+      repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+      check: null, fix: null, fixable: null, stepModels: DEFAULTS, settings: null, docs: { areas: [], entries: [] }, dropped: [],
+      testsSeat: { cli: 'claude', model: 'claude-opus-5-6', effort: 'medium' },
+      entries: [],
+      clis: {
+        claude: { models: ['claude-opus-5-6'], efforts: ['medium', 'high'] },
+        codex: { models: ['gpt-6.1-sol', 'gpt-6.1-alt'], efforts: ['low', 'medium', 'high'] },
+      },
+      models: { claude: ['claude-opus-5-6'], codex: ['gpt-6.1-sol', 'gpt-6.1-alt'] },
+      audits: { ssot: { model: { cli: 'claude', model: 'claude-opus-5-6', effort: 'medium' }, fallbacks: [] } },
+      ssot: {
+        run: {
+          id: 'c48ff5106106', state: 'failed', canContinue: true, model: 'claude:claude-opus-5-6:medium',
+          start: new Date(T0 - 60000).toISOString(), end: new Date(T0 - 1000).toISOString(),
+          commit: 'c'.repeat(40), watermarkHeld: unjudged.length > 0, ...runPatch,
+        },
+        coverage: {
+          scannedFiles: 30, skipped: {}, candidateGroupsTotal: 25, handledGroups: 0, includedGroups: 25,
+          reviewedGroups: 25 - unjudged.length, remainingGroups: unjudged.length,
+          reviewedPairs: 25 - unjudged.length, remainingPairs: unjudged.length,
+          submittedPairs: 25, truncated: false, truncationReason: null,
+        },
+        open, dismissed: [], filed, unjudged, watermarkHeld: unjudged.length > 0,
+        expectedPairs: 25, decidedPairs: 25 - unjudged.length,
+      },
+      fallbacks: {
+        run: {
+          id: 'fa11back0001', state: 'failed', canContinue: false,
+          start: new Date(T0 - 60000).toISOString(), end: new Date(T0 - 1000).toISOString(),
+          commit: 'd'.repeat(40), watermarkHeld: true,
+        },
+        coverage: {
+          scannedFiles: 20, skipped: {}, candidateGroupsTotal: 19, handledGroups: 0, includedGroups: 19,
+          reviewedGroups: 18, remainingGroups: 1, reviewedPairs: 18, remainingPairs: 1,
+          submittedPairs: 19, truncated: false, truncationReason: null,
+        },
+        open: [], dismissed: [], filed: [], unjudged: [], watermarkHeld: false,
+      },
+    }];
+    return d;
+  };
+  const twentyUnjudged = Array.from({ length: 20 }, (_, i) => ({
+    pairId: `duplicate-helper:${String(i).padStart(16, '0')}`,
+    endpoints: [`src/a${i}.js:${i + 1} | fnA${i}`, `src/b${i}.js:${i + 1} | fnB${i}`],
+    detector: 'duplicate-helper',
+    cause: 'refused',
+    refusedBy: 'claude:claude-opus-5-6:medium',
+    reason: 'declined pair',
+  }));
+  const fiveOpen = Array.from({ length: 5 }, (_, i) => ({
+    pairId: `diverged-contract:${String(i + 100).padStart(16, '0')}`,
+    condition: 'Diverged',
+    summary: `Open finding ${i}`,
+    scanId: 'c48ff5106106',
+    cardN: i + 1,
+  }));
+
+  // D1 & D2: 20 outstanding + 5 open at 1280, 660, 390.
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' });
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  const snap20 = mkSnap(twentyUnjudged, fiveOpen);
+  for (const width of [1280, 660, 390]) {
+    resizeTo(w, width, 657);
+    if (width === 1280) deliver(w, clone(snap20));
+    else next(w, clone(snap20));
+    const pane = w.document.querySelector('.sh-pane-ssot');
+    const tabs = pane.querySelector('.vfy-tabs');
+    const unj = pane.querySelector('.sh-unjudged');
+    const work = pane.querySelector('.sh-ssot-work');
+    assert.ok(tabs.compareDocumentPosition(unj) & 4, `tabs precede unjudged at ${width}`);
+    assert.ok(unj.compareDocumentPosition(work) & 4, `unjudged precedes results at ${width}`);
+    const toggle = unj.querySelector('[data-act="ssot-unjudged-toggle"]');
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false', `collapsed by default at ${width}`);
+    assert.equal(unj.querySelector('.sh-unjudged-body').hidden, true, `body hidden at ${width}`);
+    assert.equal(unj.querySelectorAll('input[type="checkbox"]').length, 0, `no expanded retry checkboxes at ${width}`);
+    assert.equal(unj.querySelectorAll('.sh-unjudged-item').length, 0, `no expanded candidate rows at ${width}`);
+    assert.match(unj.textContent, /Review incomplete · 20 unjudged/);
+    assert.match(unj.textContent, /Retry selected uses codex:gpt-6\.1-sol:medium \(alternate\) for selected IDs\. Continue uses claude:claude-opus-5-6:medium for remaining work\./);
+    assert.equal(work.querySelectorAll('.sh-ssot-row').length, 5, `five open findings reachable at ${width}`);
+  }
+
+  // View findings scrolls .sh-ssot-work to start (clear of sticky header via CSS scroll-margin-top: calc(var(--ct-top-h, 64px) + var(--sp-2))).
+  let scrolledEl = null, scrolledOpt = null;
+  const origScroll = w.Element.prototype.scrollIntoView;
+  w.Element.prototype.scrollIntoView = function (opt) { scrolledEl = this; scrolledOpt = opt; };
+  try {
+    const viewBtn = [...w.document.querySelectorAll('.sh-pane-ssot .vfy-scanbar button')].find(b => b.textContent === 'View findings');
+    assert.ok(viewBtn, 'renders View findings button');
+    viewBtn.click();
+    assert.equal(scrolledEl, w.document.querySelector('.sh-pane-ssot .sh-ssot-work'));
+    assert.equal(scrolledOpt?.block, 'start');
+  } finally {
+    w.Element.prototype.scrollIntoView = origScroll;
+  }
+
+  // Explicit toggle exposes all 20 with both endpoints; retry and filing selections stay independent.
+  const toggleBtn = w.document.querySelector('[data-act="ssot-unjudged-toggle"]');
+  toggleBtn.focus();
+  toggleBtn.click();
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true');
+  assert.equal(w.document.activeElement, toggleBtn, 'toggle keeps focus');
+  const unjOpen = w.document.querySelector('.sh-unjudged');
+  assert.equal(unjOpen.querySelectorAll('[data-pair]').length, 20, 'exposes all 20 unjudged candidates');
+  assert.match(unjOpen.textContent, /src\/a0\.js:1 \| fnA0 ↔ src\/b0\.js:1 \| fnB0/);
+  assert.match(unjOpen.textContent, /src\/a19\.js:20 \| fnA19 ↔ src\/b19\.js:20 \| fnB19/);
+  w.document.querySelectorAll('.sh-ssot-work .sh-check')[1].click();
+  w.document.querySelectorAll('.sh-unjudged [data-pair] input[type="checkbox"]')[0].click();
+  w.document.querySelectorAll('.sh-unjudged [data-pair] input[type="checkbox"]')[1].click();
+  assert.equal(w.document.querySelectorAll('.sh-ssot-work .sh-ssot-row input:checked').length, 1, 'filing selection stays 1');
+  assert.equal(w.document.querySelectorAll('.sh-unjudged [data-pair] input:checked').length, 2, 'retry selection stays 2');
+  const modelSel = unjOpen.querySelector('[data-act="ssot-retry-models-model"]');
+  modelSel.value = 'gpt-6.1-alt';
+  modelSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+  w.document.querySelector('[data-act="ssot-unjudged-toggle"]').focus();
+
+  // Refresh for same run preserves toggle, focus, counts, and chosen model.
+  next(w, clone(snap20));
+  const toggleAfter = w.document.querySelector('[data-act="ssot-unjudged-toggle"]');
+  assert.equal(toggleAfter.getAttribute('aria-expanded'), 'true', 'open state survives refresh');
+  assert.equal(w.document.activeElement, toggleAfter, 'focus survives refresh');
+  assert.equal(w.document.querySelectorAll('.sh-unjudged [data-pair] input:checked').length, 2, 'retry count survives refresh');
+  assert.equal(w.document.querySelectorAll('.sh-ssot-work .sh-ssot-row input:checked').length, 1, 'filing count survives refresh');
+  assert.equal(w.document.querySelector('[data-act="ssot-retry-models-model"]').value, 'gpt-6.1-alt', 'chosen model survives refresh');
+  assert.match(w.document.querySelector('.sh-unjudged-sub').textContent, /Retry selected uses codex:gpt-6\.1-alt:medium for selected IDs/);
+
+  // Switching runs clears stale selection, chosen model, and expanded state.
+  next(w, clone(mkSnap(twentyUnjudged, fiveOpen, [], { id: 'abcdef999999' })));
+  const toggleNewRun = w.document.querySelector('[data-act="ssot-unjudged-toggle"]');
+  assert.equal(toggleNewRun.getAttribute('aria-expanded'), 'false', 'new run resets fold');
+  toggleNewRun.click();
+  assert.equal(w.document.querySelectorAll('.sh-unjudged [data-pair] input:checked').length, 0, 'new run clears retry selection');
+  assert.equal(w.document.querySelector('[data-act="ssot-retry-models-model"]').value, 'gpt-6.1-sol', 'new run resets alternate model');
+
+  // E3: Custom model with an empty name must not read as usable or leave Retry selected enabled.
+  const customSel = w.document.querySelector('[data-act="ssot-retry-models-model"]');
+  customSel.value = '*other';
+  customSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+  assert.doesNotMatch(w.document.querySelector('.sh-unjudged-sub').textContent, /codex::medium/);
+  assert.match(w.document.querySelector('.sh-unjudged-sub').textContent, /Retry selected needs a valid CLI, model name, and effort before starting\./);
+  w.document.querySelector('.sh-unjudged [data-pair] input[type="checkbox"]').click();
+  assert.equal(w.document.querySelector('[data-act="ssot-unjudged-retry"]').disabled, true, 'empty custom model disables Retry selected');
+  const customIn = w.document.querySelector('[data-act="ssot-retry-models-model"]');
+  customIn.value = 'gpt-6.1-custom';
+  customIn.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.match(w.document.querySelector('.sh-unjudged-sub').textContent, /Retry selected uses codex:gpt-6\.1-custom:medium for selected IDs\./);
+  assert.equal(w.document.querySelector('[data-act="ssot-unjudged-retry"]').disabled, false, 'valid custom model re-enables Retry selected');
+
+  // E2: Security audit banner does not promise Continue for remaining work.
+  const secSnap = mkSnap([], []);
+  secSnap.panels.declined.data.heals[0].security = {
+    run: {
+      id: '5ec0de000001', state: 'failed', canContinue: true, model: 'claude:claude-opus-5-6:medium',
+      start: new Date(T0 - 60000).toISOString(), end: new Date(T0 - 1000).toISOString(),
+      commit: 'e'.repeat(40), watermarkHeld: true,
+    },
+    coverage: {
+      scannedFiles: 10, skipped: {}, candidateGroupsTotal: 1, handledGroups: 0, includedGroups: 1,
+      reviewedGroups: 0, remainingGroups: 1, reviewedPairs: 0, remainingPairs: 1,
+      submittedPairs: 1, truncated: false, truncationReason: null,
+    },
+    open: [], dismissed: [], filed: [],
+    unjudged: [{ pairId: 'untrusted-path:0000000000000001', cause: 'refused', refusedBy: 'claude:claude-opus-5-6:medium', endpoints: ['src/sec.js:10'] }],
+    watermarkHeld: true, expectedPairs: 1, decidedPairs: 0,
+  };
+  const wSec = v2({ query: '?tab=selfheals&view=audits&audit=security&project=sample' });
+  wSec.DASH_APP.update.setMe({ role: 'admin' });
+  deliver(wSec, secSnap);
+  const secSub = wSec.document.querySelector('.sh-pane-security .sh-unjudged-sub').textContent;
+  assert.doesNotMatch(secSub, /Continue uses/);
+  assert.match(secSub, /Security supports retrying selected IDs only\./);
+
+  // D3: 18 filed, 0 open, 1 invalid result in Silent Fallbacks.
+  const fbSnap = mkSnap([], []);
+  const fb18 = Array.from({ length: 18 }, (_, i) => ({
+    pairId: `swallowed-error:${String(i).padStart(16, '0')}`,
+    summary: `Filed fallback ${i}`,
+    status: 'Filed',
+    filedIssue: `#${100 + i}`,
+  }));
+  Object.assign(fbSnap.panels.declined.data.heals[0].fallbacks, {
+    filed: fb18,
+    unjudged: [{ pairId: 'swallowed-error:9999999999999999', cause: 'invalid_output', location: 'src/x.js:12' }],
+    watermarkHeld: true,
+  });
+  const wFb = v2({ query: '?tab=selfheals&view=audits&audit=fallbacks&project=sample' });
+  deliver(wFb, fbSnap);
+  const empty = wFb.document.querySelector('.sh-pane-fallbacks [data-key="empty"]');
+  assert.ok(empty, 'renders empty state for open tab');
+  assert.match(empty.textContent, /18 findings are in Filed & Landed/);
+  assert.match(empty.textContent, /Review incomplete: 1 unjudged\. 1 invalid output\./);
+  assert.doesNotMatch(empty.textContent, /confirmed yet/i);
+  const goFiled = empty.querySelector('[data-act="fallback-view-filed"]');
+  assert.ok(goFiled, 'renders button to view Filed & Landed');
+  goFiled.click();
+  assert.equal(wFb.document.querySelector('.sh-pane-fallbacks .vfy-tabs button.active').textContent.trim(), 'Filed & Landed (18)');
+
+  // E1: Paginated Open tab with 18 filed, 0 open, 1 invalid still renders the Filed & Landed empty notice.
+  const fbPagedSnap = mkSnap([], []);
+  Object.assign(fbPagedSnap.panels.declined.data.heals[0].fallbacks, {
+    findingsRev: 'rev-18',
+    open: [], openTotal: 0, filed: [], filedTotal: 18, dismissed: [], dismissedTotal: 0,
+    unjudged: [{ pairId: 'swallowed-error:9999999999999999', cause: 'invalid_output', location: 'src/x.js:12' }],
+    watermarkHeld: true,
+  });
+  const wFbPaged = v2({ query: '?tab=selfheals&view=audits&audit=fallbacks&project=sample' });
+  const prevFetch = wFbPaged.fetch;
+  wFbPaged.fetch = async (url, opts) => {
+    if (String(url).includes('api/audit-findings?')) {
+      const status = new URL(String(url), 'http://127.0.0.1').searchParams.get('status');
+      const rows = status === 'filed' ? fb18 : [];
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          revision: 'rev-18', page: 1, total: rows.length, rows,
+          totals: { open: 0, filed: 18, dismissed: 0 },
+          conditions: {}, resourceCounts: {}, signalCounts: {},
+          filedCounts: { Filed: 18, Landed: 0, Verified: 0, 'Still present': 0, 'Could not verify': 0 },
+        }),
+      };
+    }
+    return prevFetch(url, opts);
+  };
+  deliver(wFbPaged, fbPagedSnap);
+  await settle(); await settle();
+  const pagedEmpty = wFbPaged.document.querySelector('.sh-pane-fallbacks [data-key="empty"]');
+  assert.ok(pagedEmpty, 'paginated empty open tab renders Filed & Landed notice');
+  assert.match(pagedEmpty.textContent, /18 findings are in Filed & Landed/);
+  assert.match(pagedEmpty.textContent, /Review incomplete: 1 unjudged\. 1 invalid output\./);
+  assert.doesNotMatch(wFbPaged.document.querySelector('.sh-pane-fallbacks').textContent, /No open findings match these filters/);
+  assert.doesNotMatch(pagedEmpty.textContent, /confirmed yet/i);
+  pagedEmpty.querySelector('[data-act="fallback-view-filed"]').click();
+  await settle(); await settle();
+  assert.equal(wFbPaged.document.querySelector('.sh-pane-fallbacks .vfy-tabs button.active').textContent.trim(), 'Filed & Landed (18)');
 });

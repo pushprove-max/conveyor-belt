@@ -815,3 +815,29 @@ test('heals-coverage accounting separates reviewed, invalid, interrupted and nev
   assert.equal(refused.otherUnjudged, 40);
   assert.equal(refused.neverSubmitted, 175);
 });
+
+test('emptyNotice distinguishes filed results from no findings yet (#4970)', () => {
+  const fallbacks = parts['heals-fallbacks']();
+  const inv = [{ pairId: 'swallowed-error:0000000000000001', cause: 'invalid_output' }];
+  const filed18 = Array.from({ length: 18 }, (_, i) => ({ pairId: `p:${i}`, status: 'Filed' }));
+  const afterFile = fallbacks.emptyNotice({ run: { id: RUN, state: 'failed' }, open: [], filed: filed18, dismissed: [], unjudged: inv });
+  assert.equal(afterFile.filedN, 18);
+  assert.match(afterFile.text, /No open .* remain\./);
+  assert.match(afterFile.text, /18 findings are in Filed & Landed\./);
+  assert.match(afterFile.text, /Review incomplete: 1 unjudged\./);
+  assert.match(afterFile.text, /1 invalid output\./);
+  assert.doesNotMatch(afterFile.text, /confirmed yet/i);
+
+  const pagedAfterFile = fallbacks.emptyNotice({ run: { id: RUN, state: 'done' }, open: [], filed: [], hidden: { filed: 18 }, dismissed: [], unjudged: [] });
+  assert.equal(pagedAfterFile.filedN, 18);
+  assert.match(pagedAfterFile.text, /18 findings are in Filed & Landed\./);
+  assert.doesNotMatch(pagedAfterFile.text, /Review incomplete/);
+
+  const noFindings = fallbacks.emptyNotice({ run: { id: RUN, state: 'failed' }, open: [], filed: [], dismissed: [], unjudged: inv });
+  assert.equal(noFindings.filedN, 0);
+  assert.match(noFindings.text, /Review incomplete: 1 unjudged\. No open .* confirmed yet\./);
+
+  const clean = fallbacks.emptyNotice({ run: { id: RUN, state: 'done' }, open: [], filed: [], dismissed: [], unjudged: [] });
+  assert.equal(clean.filedN, 0);
+  assert.match(clean.text, /^No open .* findings\.$/);
+});

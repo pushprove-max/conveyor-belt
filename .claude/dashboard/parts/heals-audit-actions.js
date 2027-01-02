@@ -903,6 +903,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   }
 
   return {
+    MODEL_RX,
     runFbKey, runFocus, batchFbKey, batchFocus, fileFbKey, fileFocus, dismissFbKey, dismissFocus, restoreFbKey, restoreFocus,
     clearFinishedStart, clearIdleBatchIfChanged, clearIdleBatch, rowFbState, reconcileBatch, suspendBatch, batchReceiptEl,
     prepareRun, runOrStop, fileOne, fileBatch, dismissFinding, restoreFinding,

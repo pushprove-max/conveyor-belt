@@ -79,6 +79,8 @@
   }
 
   // Local dismissals, restores and filings move visible rows only.
+  const totalOf = (data, key) => (data.projects || [data]).reduce((n, d) =>
+    n + (d.totals ? (fin(d.totals[key]) ?? 0) : arr(d[key]).length + (d.hidden?.[key] || 0)), 0);
   const auditLabel = (data, key) => countLabel(data, d => d.totals
     ? { n: d.totals[key], hidden: 0 }
     : { n: d[key].length, hidden: d.hidden?.[key] || 0 });
@@ -642,16 +644,33 @@
     return `${loc.path}${span}`;
   }
 
+  function emptyNotice(inst, data) {
+    const uCount = arr(data.unjudged).length, filedN = totalOf(data, 'filed');
+    if (filedN > 0) {
+      const filedText = `${filedN} ${filedN === 1 ? 'finding is' : 'findings are'} in Filed & Landed.`;
+      const inc = uCount > 0 ? ` Review incomplete: ${uCount} unjudged.${coverage().outstanding(data.unjudged)}` : '';
+      return { text: `No open ${inst.cfg.subject} findings remain. ${filedText}${inc}`, filedN, first: false };
+    }
+    if (uCount > 0) return { text: `Review incomplete: ${uCount} unjudged. No open ${inst.cfg.subject} findings confirmed yet.`, filedN: 0, first: false };
+    if (data.run) return { text: `No open ${inst.cfg.subject} findings.${data.run.modelSkipped === true ? ' No actionable candidates remained (0 model calls).' : ''}`, filedN: 0, first: false };
+    return { text: `Run your first ${inst.cfg.title} audit.`, filedN: 0, first: true };
+  }
+
   function firstAuditEl(inst, data) {
-    const { S } = inst.deps, uCount = arr(data.unjudged).length;
-    const text = uCount > 0
-      ? `Review incomplete: ${uCount} unjudged. No open ${inst.cfg.subject} findings confirmed yet.`
-      : data.run
-        ? `No open ${inst.cfg.subject} findings.${data.run.modelSkipped === true ? ' No actionable candidates remained (0 model calls).' : ''}`
-        : `Run your first ${inst.cfg.title} audit.`;
-    const box = S.ctx.h('p', 'sh-none state-empty', text);
-    if (!data.run && !uCount) box.title = inst.cfg.first;
+    const { h } = inst.deps, info = emptyNotice(inst, data);
+    if (!info.filedN) {
+      const box = h('p', 'sh-none state-empty', info.text);
+      if (info.first) box.title = inst.cfg.first;
+      box.dataset.key = 'empty';
+      return box;
+    }
+    const box = h('div', 'sh-none state-empty sh-ssot-empty');
     box.dataset.key = 'empty';
+    const go = h('button', 'btn btn-quiet', `View Filed & Landed (${info.filedN})`);
+    go.type = 'button';
+    go.dataset.act = `${inst.cfg.prefix}-view-filed`;
+    go.addEventListener('click', () => { inst.ui.tab = 'filed'; redrawNow(inst); });
+    box.append(h('p', 'sh-ssot-empty-text', info.text), go);
     return box;
   }
 
@@ -754,9 +773,11 @@
         }
         out.push(ul);
       } else if (!pending) {
-        out.push(h('p', 'sh-none', totalUnjudged > 0
-          ? `Review incomplete: ${totalUnjudged} unjudged. No open ${inst.cfg.subject} findings confirmed yet.`
-          : separate ? 'No matching findings.' : 'No open findings.'));
+        const allData = { projects: projects.map(p => p.data), unjudged: projects.flatMap(p => arr(p.data.unjudged)) };
+        const msg = totalUnjudged > 0 || totalOf(allData, 'filed') > 0
+          ? emptyNotice(inst, allData).text
+          : separate ? 'No matching findings.' : 'No open findings.';
+        out.push(h('p', 'sh-none', msg));
       }
     } else if (!separate && !rows.length) {
       out.push(h('p', 'sh-none', `No ${key} findings.`));
@@ -833,9 +854,6 @@
     out.push(tiles);
     const drawer = modelsOf(inst).modelsDrawerEl(x);
     if (drawer) out.push(drawer);
-    const unjudgedBannerEl = window.DASH_APP.use('heals-unjudged', { arr, str, fin, mp, modelsOf, draftKey, redrawNow, coverage, actionsOf });
-    const unjudged = unjudgedBannerEl(inst, x, data, { showProgress: pending || prior || !coverage().showsPairs(data.run, data.coverage) });
-    if (unjudged) out.push(unjudged);
     const trunc = !pending && truncBannerEl(inst, data.coverage);
     if (trunc) out.push(trunc);
     const banner = inst.cfg.bannerEl?.(inst, data, x);
@@ -848,6 +866,10 @@
     } else {
       out.push(tabs);
     }
+    const hasResults = totalOf(data, 'open') + totalOf(data, 'filed') + totalOf(data, 'dismissed') > 0;
+    const unjudgedBannerEl = window.DASH_APP.use('heals-unjudged', { arr, str, fin, mp, modelsOf, draftKey, redrawNow, coverage, actionsOf });
+    const unjudged = unjudgedBannerEl(inst, x, data, { showProgress: pending || prior || !coverage().showsPairs(data.run, data.coverage), hasResults });
+    if (unjudged) out.push(unjudged);
     const key = inst.ui.tab;
     const receipt = acts.batchReceiptEl?.(x);
     if (receipt) out.push(receipt);
@@ -865,7 +887,7 @@
         if (!shown.length) list.append(h('li', 'sh-none', 'No dismissed findings.'));
       }
       out.push(...more, list);
-    } else if (data.open.length || view.result || view.pending) out.push(workEl(inst, x, data, view));
+    } else if (data.open.length || view.shown.length || view.pending || (view.result && totalOf(data, 'open') > 0)) out.push(workEl(inst, x, data, view));
     else {
       out.push(inst.nav.filters(data));
       if (!prior) out.push(firstAuditEl(inst, data));
@@ -940,7 +962,7 @@
       normalizeSsot, isRunning, defaultPrio: defaultPrio.bind(null, inst), condTone: condTone.bind(null, inst), filedTone, filedStates: FILED_STATES,
       sortOpen: sortOpen.bind(null, inst), filterOpen: filterOpen.bind(null, inst), diffQuotes, validateCardEdit, validateDismissReason: validateDismissReason.bind(null, inst), validateArea: validateArea.bind(null, inst), cardFileInfo,
       buildFileArgs: buildFileArgs.bind(null, inst), groupBatchByScan: groupBatchByScan.bind(null, inst), parseFileResult, formatRunNote: formatRunNote.bind(null, inst), shouldClearStartNote, skippedLabel,
-      runningSteps: runningSteps.bind(null, inst), coverageNote, applyLocal, auditLabel,
+      runningSteps: runningSteps.bind(null, inst), coverageNote, applyLocal, auditLabel, emptyNotice: emptyNotice.bind(null, inst),
     };
   });
 })();

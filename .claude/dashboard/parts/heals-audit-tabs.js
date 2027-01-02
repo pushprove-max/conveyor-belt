@@ -586,8 +586,12 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     if (showUnjudged) {
       const uCount = projects.reduce((n, data) => n + (Array.isArray(data.unjudged) ? data.unjudged.length : 0), 0);
       const onUnjudged = () => {
+        if (inst.ui.retry && !inst.ui.retry.open) {
+          inst.ui.retry.open = true;
+          redrawNow(inst);
+        }
         const el = inst.deps.S.parts?.panes?.[inst.cfg.key]?.querySelector('.sh-unjudged');
-        el?.scrollIntoView?.({ block: 'nearest' });
+        el?.scrollIntoView?.({ block: 'start' });
       };
       tiles.append(inst.verify.kpiTileEl({
         label: 'Unjudged', value: String(uCount), active: false, onClick: onUnjudged,

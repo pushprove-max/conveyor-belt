@@ -1732,12 +1732,15 @@ If all models refuse a multi-candidate batch, Conveyor splits the batch into sma
 If no candidates remain, Conveyor makes no model call. A non-empty run with zero valid decisions ends `failed`.
 A verified pair can reopen if the problem returns.
 
-**Review incomplete** lists the cause for each candidate, such as invalid output or a refusal.
-Select one or more candidates, or choose **Select all visible**. **Clear** removes the selection.
-Choose a CLI, model and effort for this retry. Select **Retry selected**, check the count, model and revision,
+**Review incomplete** sits below the tabs and lists the cause for each candidate, such as invalid output or a refusal.
+When verified results exist, it starts collapsed with counts and **Show N outstanding** so findings stay reachable.
+Expand it to see each endpoint, select one or more candidates, or choose **Select all visible**. **Clear** removes the selection.
+Choose a CLI, model and effort for this retry. The banner states that **Retry selected** uses the displayed alternate
+(or your chosen model) for selected IDs and leaves saved defaults unchanged. Select **Retry selected**, check the count, model and revision,
 then select it again to confirm the cost. Conveyor sends only those candidates and keeps the earlier decisions.
-The retry keeps the fallback settings and leaves your defaults unchanged. **Continue** uses the original model
-for all remaining pairs. Both actions need a current checkpoint at the same revision.
+The retry keeps the fallback settings. **Continue** uses the saved model
+for all remaining pairs (Security supports retrying selected IDs only). Both actions need a current checkpoint at the same revision.
+When no open findings remain after filing, the empty state points to **Filed & Landed** and reports any unjudged count without implying nothing was found.
 After a card lands, run the audit's [`verify` command](commands.md). It checks the original symbols or
 replays the inputs that exposed a guard conflict. If it cannot check the evidence, it reports `Could not verify`.
 
