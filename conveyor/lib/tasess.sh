@@ -36,6 +36,7 @@ tausage_put() { # <run_id> <attempt_id> <state: inflight|final> <cli> <model> <e
       stats: $u.stats, unread: $u.unread, alsoUsed: $u.alsoUsed,
       liveCostPartial: ($u.liveCostPartial == true),
       ok: (if ($u.ok | type) == "boolean" then $u.ok else null end),
+      causeKind: (if ($u.causeKind | type) == "string" then $u.causeKind else null end),
       action: (if $act != "" then $act else null end),
       project: (if $proj != "" then $proj else null end),
       liveSource: (if $st == "inflight" and $evp != "" then
@@ -60,7 +61,7 @@ taspend() { # <cli> <ev file> <model> <effort> <sec> <of> [<run id> <attempt id>
   if [[ $rid =~ ^[0-9a-f]{12}$ ]] && [ -n "${TESTACTS:-}" ] && [ -n "$aid" ]; then
     snap_u=${CALLSPEND_STEP:-$u}
     if [ -n "$snap_u" ]; then
-      snap_u=$(jq -c --argjson raw "$u" 'if ($raw.ok | type) == "boolean" then .ok = $raw.ok else . end' <<<"$snap_u" 2>/dev/null) || :
+      snap_u=$(jq -c --argjson raw "$u" '(if ($raw.ok | type) == "boolean" then .ok = $raw.ok else . end) | (if ($raw.causeKind | type) == "string" then .causeKind = $raw.causeKind else . end)' <<<"$snap_u" 2>/dev/null) || :
     fi
     if [ "$cli" = opencode ] && [ -n "$snap_u" ] && jq -e '(.usage | type) == "object" and (.usage.cost == null)' <<<"$snap_u" >/dev/null 2>&1; then
       lcost=$(tausage_read opencode "$ev" "$model" "$effort" "$sec" "" live | jq -ce 'select(.liveCostPartial == true and (.usage.cost | type) == "number") | .usage.cost' 2>/dev/null) || lcost=''

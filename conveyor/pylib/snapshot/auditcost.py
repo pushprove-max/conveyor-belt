@@ -25,6 +25,7 @@ VALID_TOKEN_KEYS = ("input", "write", "write1h", "read", "output")
 VALID_LIVE_CLIS = frozenset({"claude", "codex", "opencode", "antigravity"})
 VALID_CX_ACCT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 ROLLOUT_NAME = re.compile(r"^rollout-.*\.jsonl$")
+VALID_CAUSE_KINDS = frozenset({"max_tokens"})
 MAX_STR = 300
 MAX_ID = 128
 _CODE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -191,6 +192,8 @@ def _compact_attempt(payload, prev=None):
     tokens = _clean_tokens(payload.get("tokens"))
     live_cost_partial = payload.get("liveCostPartial") is True
     ok = payload.get("ok") if isinstance(payload.get("ok"), bool) else None
+    raw_cause_kind = _clean_str(payload.get("causeKind"), 64)
+    cause_kind = raw_cause_kind if raw_cause_kind in VALID_CAUSE_KINDS else None
 
     # Preserve the last available usage or OpenCode cost on stop/timeout if the final read lost it.
     preserved = False
@@ -249,6 +252,8 @@ def _compact_attempt(payload, prev=None):
         entry["preserved"] = True
     if ok is not None:
         entry["ok"] = ok
+    if cause_kind is not None:
+        entry["causeKind"] = cause_kind
     return entry
 
 
@@ -579,7 +584,10 @@ def _round_usd(val):
         return 0
     if val < 0.000001:
         return val
-    return round(val, 6)
+    rounded = round(val, 6)
+    if val < 0.01 and rounded >= 0.01:
+        return val
+    return rounded
 
 
 def _pick_model(doc, run, active_run):
@@ -709,8 +717,20 @@ def summarize_usage(doc, run, prices=None):
             step["unread"] = unread
         if a.get("alsoUsed") is not None:
             step["alsoUsed"] = a.get("alsoUsed")
+        complete_on_max_tokens = (
+            a.get("cli") == "claude"
+            and not unread
+            and has_act
+            and a.get("causeKind") == "max_tokens"
+        )
         steps.append(step)
-        step_meta.append((a_state, a.get("liveCostPartial") is True, a.get("preserved") is True, bool(unread), a.get("ok") is False))
+        step_meta.append((
+            a_state,
+            a.get("liveCostPartial") is True,
+            a.get("preserved") is True,
+            bool(unread),
+            a.get("ok") is False and not complete_on_max_tokens,
+        ))
 
     priced_count = 0
     unpriced_count = 0

@@ -506,7 +506,8 @@ button.sh-tile[aria-pressed="true"], button.fact-count[aria-pressed="true"] { bo
 /* Check which are fixed (parts/heals-check.js): its box under the tiles, three step cards side by side (stacked at phone
    and tablet width, below), its result tiles (they wrap as .sh-tiles do) and the detail panel's Last check. */
 .sh-chk { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); }
-.sh-chk-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.sh-chk-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; }
+.sh-ssot-running { min-width: 0; max-width: 100%; }
 .audit-model-cost { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px var(--sp-1); min-width: 0; max-width: 100%; }
 .audit-model.chip, .audit-cost.chip { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .sh-chk-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); }

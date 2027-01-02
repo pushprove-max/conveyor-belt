@@ -65,8 +65,9 @@ window.DASH_APP.auditStart = (() => {
   function resolveSource(repo, key, raw, run = undefined) {
     const cov = window.DASH_APP.use('heals-coverage');
     if (run && raw?.run?.id === run.id && !cov.active(raw.run) && !run.awaitingResults) {
-      recordEnded(repo, key, run, raw);
-      return raw;
+      const merged = run === raw.run ? raw : { ...raw, run, coverage: run.coverage ?? raw.coverage };
+      recordEnded(repo, key, run, merged);
+      return merged;
     }
     if (!run && raw?.run && !cov.active(raw.run)) {
       recordEnded(repo, key, raw.run, raw);
@@ -270,10 +271,15 @@ window.DASH_APP.auditStart = (() => {
       const newer = !pending && w.run && snapshot && snapshot.id !== w.run.id &&
         !(snapEnded && coverage.active(snapshot)) &&
         coverage.isNewer(w.run, snapshot);
-      const keepPrevCost = (next) => (w.run?.id === next.id && coverage.costStale(w.run, next)
-        ? { ...next, cost: w.run.cost } : next);
+      const prevRunFor = (next) => (w.run?.id === next.id ? w.run : (snapEnded?.id === next.id ? snapEnded : null));
+      const keepPrevCost = (next) => {
+        const prev = prevRunFor(next);
+        return prev && coverage.costStale(prev, next) ? { ...next, cost: prev.cost } : next;
+      };
+      let terminalSnap = null;
       if (terminalMatch && (!w.run || w.run.id !== snapshot.id || !coverage.stale(w.run, snapshot))) {
-        confirmEnded(w, keepPrevCost(snapshot), { refresh: false });
+        terminalSnap = keepPrevCost(snapshot);
+        confirmEnded(w, terminalSnap, { refresh: false });
       } else if (newer) {
         const replacedId = w.id;
         w.id = snapActive ? snapshot.id : undefined;
@@ -291,9 +297,11 @@ window.DASH_APP.auditStart = (() => {
           w.lastCostKey = nextSnapCostKey;
         }
       } else if (snapshot?.id && !coverage.active(snapshot) && w.stops.has(snapshot.id)) {
-        confirmEnded(w, keepPrevCost(snapshot), { refresh: false });
+        terminalSnap = keepPrevCost(snapshot);
+        confirmEnded(w, terminalSnap, { refresh: false });
       }
-      const run = w.run || (snapEnded && snapshot && coverage.active(snapshot) ? snapEnded : snapshot);
+      const run = w.run || terminalSnap || (snapEnded && snapshot && coverage.active(snapshot) ? snapEnded
+        : (snapshot?.id && !coverage.active(snapshot) && snapEnded ? keepPrevCost(snapshot) : snapshot));
       if (run && (!pending || run.id === w.id)) {
         const signature = coverage.progressKey(run);
         if (signature !== w.signature) {
@@ -336,7 +344,7 @@ window.DASH_APP.auditStart = (() => {
           const hadError = Boolean(w.error);
           w.error = '';
           if (!coverage.active(run)) {
-            const finalRun = w.run?.id === run.id && coverage.costStale(w.run, run)
+            const finalRun = w.run?.id === run.id && coverage.costStale(w.run, run, { fresh: true })
               ? { ...run, cost: w.run.cost } : run;
             confirmEnded(w, finalRun, { awaiting: true, redrawOnMatch: true });
             return;
@@ -345,7 +353,7 @@ window.DASH_APP.auditStart = (() => {
           const stop = w.stops.get(runId);
           setStopNote(w, runId, '');
           const livePane = paneOf();
-          const nextRun = coverage.costStale(w.run, run) ? { ...run, cost: w.run.cost } : run;
+          const nextRun = coverage.costStale(w.run, run, { fresh: true }) ? { ...run, cost: w.run.cost } : run;
           const nextCostKey = coverage.costKey(nextRun);
           const sameProgress = coverage.progressKey(nextRun) === w.signature;
           const sameCost = nextCostKey === w.costKey;

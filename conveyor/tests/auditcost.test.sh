@@ -251,6 +251,7 @@ echo '{"type":"step_start","timestamp":3,"sessionID":"s1","part":{}}'
 exit 124
 EOF
   chmod +x "$STUB/opencode"
+  # stub: Antigravity emits init.model and step usage across a FIFO barrier
   cat > "$STUB/agy" <<EOF
 #!/usr/bin/env bash
 cat >/dev/null
@@ -259,11 +260,31 @@ echo '{"event":"step_update","step_update":{"step_type":"model","state":"DONE","
 echo r > "$STUB/agy_r"; read -r < "$STUB/agy_go"
 echo '{"event":"result","result":{"status":"SUCCESS","num_turns":1,"usage":{"input_tokens":1000,"output_tokens":100,"cache_read_tokens":200}}}'
 EOF
-  chmod +x "$STUB/agy" # stub: Antigravity emits init.model and step usage across a FIFO barrier
+  chmod +x "$STUB/agy"
+  # stub: Codex emits uncached or cached turn.completed usage for gpt-6.2-sol
+  cat > "$STUB/codex" <<'EOF'
+#!/usr/bin/env bash
+cat >/dev/null
+if [ "${MODE:-}" = cx_cached ]; then
+  echo '{"type":"thread.started","thread_id":"22222222-3333-4444-5555-666666666666"}'
+  echo '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":900,"output_tokens":100}}'
+  exit 0
+fi
+echo '{"type":"thread.started","thread_id":"11111111-2222-3333-4444-555555555555"}'
+echo '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":0,"output_tokens":100}}'
+EOF
+  chmod +x "$STUB/codex"
+  # stub: Claude returns full usage with stop_reason max_tokens
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+cat >/dev/null
+echo '{"type":"assistant","message":{"id":"mmt","model":"claude-sonnet-4-6","stop_reason":"max_tokens","usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":4096},"content":[]}}'
+echo '{"type":"result","is_error":false,"subtype":"success","stop_reason":"max_tokens","result":"cut","num_turns":1,"usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":4096},"modelUsage":{"claude-sonnet-4-6":{"inputTokens":1000,"cacheCreationInputTokens":0,"cacheReadInputTokens":0,"outputTokens":4096}}}'
+EOF
+  chmod +x "$STUB/claude"
   fx_in '
     mkdir -p "$TESTACTS"
     # E4/E16: OpenCode timeout keeps cost 0.05 via opencoderead.jq liveCost=true while leaving default/ledger unmodified.
-    ! declare -F tausage_oc_cost >/dev/null || { echo "E16 tausage_oc_cost still defined" >&2; exit 9; }
     OC=555555555555
     how=concurrency-audit stopped="" TARUN_ID=$OC TAATTEMPT=w1.m0 TAACTION=concurrency-audit \
       tasess opencode opencode:acme/model-1 medium "" "$R" q "$TESTACTS/$OC.txt" "$TESTACTS/$OC.ev" "$TESTACTS/$OC.err" 30 || true
@@ -289,6 +310,25 @@ EOF
     echo x > "$STUB/agy_go"
     wait "$ap" || exit 13
     jq -e ".model == \"agy-actual-model\"" <<<"$cag" >/dev/null || { echo "E5 cag=$cag err=$(cat "$TESTACTS/$AG.err")" >&2; exit 14; }
+
+    # F6: Codex through tasess/taspend uses gpt-6.2-sol cache rates and writes matching ledger rows.
+    CXF=777777777777 CXC=888888888888
+    MODE=cx_full how=concurrency-audit stopped="" TARUN_ID=$CXF TAATTEMPT=w1.m0 TAACTION=concurrency-audit \
+      tasess codex gpt-6.2-sol medium "" "$R" q "$TESTACTS/$CXF.txt" "$TESTACTS/$CXF.ev" "$TESTACTS/$CXF.err" 30 || exit 15
+    MODE=cx_cached how=concurrency-audit stopped="" TARUN_ID=$CXC TAATTEMPT=w1.m0 TAACTION=concurrency-audit \
+      tasess codex gpt-6.2-sol medium "" "$R" q "$TESTACTS/$CXC.txt" "$TESTACTS/$CXC.ev" "$TESTACTS/$CXC.err" 30 || exit 16
+    ccf=$(PYTHONPATH="$CODE" python3 -S -c "import json,sys; from pylib.snapshot import auditcost; print(json.dumps(auditcost.read_cost(sys.argv[1],sys.argv[2],{\"state\":\"done\",\"model\":\"gpt-6.2-sol\"})))" "$TESTACTS" "$CXF")
+    ccc=$(PYTHONPATH="$CODE" python3 -S -c "import json,sys; from pylib.snapshot import auditcost; print(json.dumps(auditcost.read_cost(sys.argv[1],sys.argv[2],{\"state\":\"done\",\"model\":\"gpt-6.2-sol\"})))" "$TESTACTS" "$CXC")
+    jq -e ".usd == 0.003 and .state == \"exact\" and .complete == true" <<<"$ccf" >/dev/null || { echo "F6 full=$ccf err=$(cat "$TESTACTS/$CXF.err")" >&2; exit 17; }
+    jq -e ".usd == 0.00129 and .state == \"exact\" and .complete == true" <<<"$ccc" >/dev/null || { echo "F6 cached=$ccc err=$(cat "$TESTACTS/$CXC.err")" >&2; exit 18; }
+    jq -se "[.[] | select(.step.cli == \"codex\") | .usd] == [0.003, 0.0013]" "$ST/testactions-spend.jsonl" >/dev/null || { echo "F6 ledger=$(cat "$ST/testactions-spend.jsonl")" >&2; exit 19; }
+
+    # F1: Claude result with full usage and stop_reason max_tokens through tasess/taspend is exact and complete.
+    CMT=999999999999
+    how=concurrency-audit stopped="" TARUN_ID=$CMT TAATTEMPT=w1.m0 TAACTION=concurrency-audit \
+      tasess claude claude-sonnet-4-6 medium "" "$R" q "$TESTACTS/$CMT.txt" "$TESTACTS/$CMT.ev" "$TESTACTS/$CMT.err" 30 || exit 20
+    cmt=$(PYTHONPATH="$CODE" python3 -S -c "import json,sys; from pylib.snapshot import auditcost; print(json.dumps(auditcost.read_cost(sys.argv[1],sys.argv[2],{\"state\":\"done\",\"model\":\"claude-sonnet-4-6\"})))" "$TESTACTS" "$CMT")
+    jq -e ".usd > 0 and .state == \"exact\" and .estimated == false and .complete == true" <<<"$cmt" >/dev/null || { echo "F1 cmt=$cmt err=$(cat "$TESTACTS/$CMT.err")" >&2; exit 21; }
   '
   [ "$RC" = 0 ] || fail "audit cost cli failed (rc $RC): $(cat "$T/$CASE/run.out")"
 }

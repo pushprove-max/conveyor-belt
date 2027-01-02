@@ -3,8 +3,8 @@
 // verifies shared registry loading, condition filter chips, Risky site and Contender quote labels
 // (with Contender omitted when absent), and standard filing/dismiss controls routed to concurrency-* actions.
 import assert from 'node:assert/strict';
-import { cases, full, settle, tick } from './dashboard-view.helpers.mjs';
-import { live, snap } from './dashboard-view.ct2-helpers.mjs';
+import { cases, full, settle, tick, cssAt } from './dashboard-view.helpers.mjs';
+import { live, snap, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const id = '0123456789ab';
@@ -939,6 +939,60 @@ test('Concurrency audit: cost-only updates keep progress age and focus, and term
   assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /~\$0\.45 est\./);
   assert.match(get('.sh-ssot-running .audit-model-cost .audit-model').textContent, /opus/i);
 
+  // Bug it catches (F2): a delayed Board snapshot from the same wave must not clear a newer usage read error;
+  // only a subsequent fresh progress read clears "Usage unavailable".
+  nextRun = {
+    ...mixedSnap,
+    cost: { usd: null, state: 'error', freshness: 'error', complete: false, estimated: false, pendingCall: false, unpriced: 0, error: 'Cannot read usage snapshot dddddddddddd.usage', model: 'claude-opus-4-6', seq: 0 },
+  };
+  tick(w, 1000);
+  await settle();
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /^Usage unavailable$/);
+  src.emit('snapshot', twoProjectSnap({ run: { ...mixedSnap, cost: { ...baseRun.cost, seq: 3, liveBytes: 400, usd: 0.45, model: 'claude-opus-4-6' } }, open: [] }, { open: [] }));
+  await settle();
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /^Usage unavailable$/);
+  nextRun = {
+    ...mixedSnap,
+    cost: { ...baseRun.cost, seq: 4, liveBytes: 500, usd: 0.51, model: 'claude-opus-4-6' },
+  };
+  tick(w, 5000);
+  await settle();
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /~\$0\.51 est\./);
+
+  // Check wrapping/shrinking CSS declarations at 1280, 660 and 390 px (jsdom performs no layout).
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  for (const width of [1280, 660, 390]) {
+    resizeTo(w, width, 900);
+    style.textContent = cssAt(width);
+    const bar = get('.vfy-scanlive');
+    const row = get('.sh-pane-audits .vfy-scan-row');
+    const box = get('.sh-ssot-running');
+    const head = get('.sh-ssot-running .sh-chk-head');
+    const wrap = get('.sh-ssot-running .audit-model-cost');
+    const modelChip = get('.sh-ssot-running .audit-model.chip');
+    const costChip = get('.sh-ssot-running .audit-cost.chip');
+    const stop = get('[data-act="concurrency-stop"]');
+    assert.equal(w.getComputedStyle(bar).flexWrap, 'wrap', `scanlive wraps at ${width}px`);
+    assert.equal(w.getComputedStyle(row).flexWrap, 'wrap', `scan-row wraps at ${width}px`);
+    assert.equal(w.getComputedStyle(box).minWidth, '0px', `running box shrinks at ${width}px`);
+    assert.equal(w.getComputedStyle(box).maxWidth, '100%', `running box bounded at ${width}px`);
+    assert.equal(w.getComputedStyle(head).flexWrap, 'wrap', `chk-head wraps at ${width}px`);
+    assert.equal(w.getComputedStyle(head).minWidth, '0px', `chk-head shrinks at ${width}px`);
+    assert.equal(w.getComputedStyle(head).maxWidth, '100%', `chk-head bounded at ${width}px`);
+    assert.equal(w.getComputedStyle(wrap).flexWrap, 'wrap', `model-cost wraps at ${width}px`);
+    assert.equal(w.getComputedStyle(wrap).minWidth, '0px', `model-cost shrinks at ${width}px`);
+    assert.equal(w.getComputedStyle(wrap).maxWidth, '100%', `model-cost bounded at ${width}px`);
+    for (const [name, el] of [['model', modelChip], ['cost', costChip], ['stop', stop]]) {
+      const cs = w.getComputedStyle(el);
+      assert.equal(cs.minWidth, '0px', `${name} shrinks at ${width}px`);
+      assert.equal(cs.maxWidth, '100%', `${name} bounded at ${width}px`);
+      assert.equal(cs.whiteSpace, 'normal', `${name} wraps lines at ${width}px`);
+      assert.equal(cs.overflowWrap, 'anywhere', `${name} breaks long tokens at ${width}px`);
+    }
+  }
+  style.remove();
+
   // Terminal run retains final cost across subsequent snapshots.
   const end = new Date(Date.parse(start) + 95000).toISOString();
   const doneRun = {
@@ -953,4 +1007,31 @@ test('Concurrency audit: cost-only updates keep progress age and focus, and term
   src.emit('snapshot', twoProjectSnap({ run: doneRun, open: [] }, { open: [] }));
   await settle();
   assert.match(get('.audit-coverage-meta .audit-cost').textContent, /^\$0\.68$/);
+
+  // Bug it catches (E2): when both the progress read and delayed Board snapshots report that the audit ended,
+  // a progress read reporting "Usage unavailable" must not be overwritten by the delayed snapshot's final amount.
+  const errId = 'eeeeeeeeeeee';
+  const errStart = new Date(Date.parse(start) + 120000).toISOString();
+  const errEnd = new Date(Date.parse(errStart) + 30000).toISOString();
+  const errActive = {
+    ...baseRun, id: errId, start: errStart,
+    cost: { usd: 0.68, state: 'exact', freshness: 'final', complete: true, estimated: false, pendingCall: false, unpriced: 0, model: 'claude-opus-4-6', seq: 1 },
+  };
+  nextRun = {
+    ...errActive, state: 'done', end: errEnd,
+    coverage: cov({ submittedPairs: 10, reviewedPairs: 10, reviewedGroups: 10, remainingPairs: 0, remainingGroups: 0 }),
+    cost: { usd: null, state: 'error', freshness: 'error', complete: false, estimated: false, pendingCall: false, unpriced: 0, error: 'Cannot read usage snapshot eeeeeeeeeeee.usage', model: 'claude-opus-4-6', seq: 0 },
+  };
+  src.emit('snapshot', twoProjectSnap({ run: errActive, open: [] }, { open: [] }));
+  await settle();
+  tick(w, 1000);
+  await settle();
+  assert.match(get('.audit-coverage-meta .audit-cost').textContent, /^Usage unavailable$/);
+  const delayedEnded = { ...errActive, state: 'done', end: errEnd, coverage: nextRun.coverage };
+  src.emit('snapshot', twoProjectSnap({ run: delayedEnded, open: [] }, { open: [] }));
+  await settle();
+  assert.match(get('.audit-coverage-meta .audit-cost').textContent, /^Usage unavailable$/);
+  src.emit('snapshot', twoProjectSnap({ run: delayedEnded, open: [] }, { open: [] }));
+  await settle();
+  assert.match(get('.audit-coverage-meta .audit-cost').textContent, /^Usage unavailable$/);
 });

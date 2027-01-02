@@ -611,6 +611,9 @@ test('costDisplay and costKey distinguish all cost states without altering progr
   assert.equal(cov.costDisplay(null, true, money), null);
   assert.equal(cov.costDisplay({ usd: 0, state: 'exact', estimated: false, pendingCall: false }, false, money).label, '$0.00');
   assert.equal(cov.costDisplay({ usd: 0.0023, state: 'exact', estimated: false, pendingCall: false }, false, money).label, '<$0.01');
+  const nearCent = cov.costDisplay({ usd: 0.0099998, state: 'exact', estimated: false, pendingCall: false }, false, money);
+  assert.equal(nearCent.label, '<$0.01');
+  assert.equal(nearCent.title, '$0.0099998');
   assert.equal(cov.costDisplay({ usd: 0.0004, state: 'estimated', estimated: true, pendingCall: false }, true, money).label, '~<$0.01 est.');
   assert.equal(cov.costDisplay({ usd: 0.42, state: 'estimated', estimated: true, pendingCall: false }, true, money).label, '~$0.42 est.');
   assert.equal(cov.costDisplay({ usd: null, state: 'waiting', pendingCall: false }, true, money).label, 'Waiting for usage');
@@ -628,10 +631,13 @@ test('costDisplay and costKey distinguish all cost states without altering progr
     cov.costKey({ ...baseRun, cost: { usd: null, state: 'error', error: 'b' } }),
   );
 
-  // Bug it catches (#4963 E6, E17): delayed snapshots must not roll back a newer cost/model, while read errors stay visible.
+  // Bug it catches (#4963 E6, E17, F2): delayed snapshots must not roll back a newer cost/model or clear a usage
+  // read error; only a fresh host progress read clears an error.
   const newer = { id: RUN, cost: { seq: 3, liveBytes: 400, usd: 0.45, state: 'estimated', freshness: 'live', model: 'm2', updatedAt: '2027-01-02T05:00:10Z' } };
-  assert.equal(cov.costStale(newer, { id: RUN, cost: { seq: 0, state: 'error', freshness: 'error', error: 'unreadable' } }), false);
-  assert.equal(cov.costStale({ id: RUN, cost: { seq: 0, state: 'error', freshness: 'error', error: 'unreadable' } }, newer), false);
+  const errRun = { id: RUN, cost: { seq: 0, state: 'error', freshness: 'error', error: 'unreadable' } };
+  assert.equal(cov.costStale(newer, errRun), false);
+  assert.equal(cov.costStale(errRun, newer), true);
+  assert.equal(cov.costStale(errRun, newer, { fresh: true }), false);
   assert.equal(cov.costStale(newer, { id: RUN, cost: null }), true);
   assert.equal(cov.costStale(newer, { id: RUN, cost: { seq: 2, liveBytes: 500, usd: 0.12, freshness: 'live', model: 'm1' } }), true);
   assert.equal(cov.costStale(newer, { id: RUN, cost: { seq: 3, liveBytes: 200, usd: 0.12, freshness: 'live', model: 'm1' } }), true);

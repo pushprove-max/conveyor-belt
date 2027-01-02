@@ -84,16 +84,18 @@
   | def modelsaid: .type == "assistant" and (.message | type) == "object" and .message.model != "<synthetic>";
     def ev($i): "event \($i + 1)" + (($all[$i].message.id? | strings | select(test("^[A-Za-z0-9_-]{1,64}$")) | ", message \(.)") // "");
     (($r.subtype | strings | select(test("^[a-z_]{1,64}$")) | "subtype \(.)") // "a subtype other than success") as $st
-  | (try (if $lr == null then "the session output holds no result event"
-      elif $r.is_error != false then "its last result (\(ev($lr))) " + (if $r.is_error == true then "says is_error true" else "does not say is_error false" end)
-        + (if $r.subtype == null or $r.subtype == "success" then "" else ", \($st)" end)
-      elif ($r.subtype == null or $r.subtype == "success") | not then "its last result (\(ev($lr))) has \($st)"
+  | (try (if $lr == null then {cause: "the session output holds no result event"}
+      elif $r.is_error != false then {cause: ("its last result (\(ev($lr))) " + (if $r.is_error == true then "says is_error true" else "does not say is_error false" end)
+        + (if $r.subtype == null or $r.subtype == "success" then "" else ", \($st)" end))}
+      elif ($r.subtype == null or $r.subtype == "success") | not then {cause: "its last result (\(ev($lr))) has \($st)"}
       else (first(range($lr + 1; $all | length) as $i | select($all[$i] | modelsaid) | $i) // null) as $a
         | ([range(0; $all | length) as $i | select($all[$i] | modelsaid) | $i] | last) as $l
-        | if $a != null then "a model answered after the last result (\(ev($lr))), in \(ev($a)): a turn cut off after it"
-          elif $r.stop_reason == "max_tokens" then "its last result (\(ev($lr))) stopped at max_tokens: its reply was cut off"
-          elif $l != null and $all[$l].message.stop_reason == "max_tokens" then "the last answer of a model (\(ev($l))) stopped at max_tokens: its reply was cut off"
-          else null end end) catch "the session output could not be read as a clean end") as $cause
+        | if $a != null then {cause: "a model answered after the last result (\(ev($lr))), in \(ev($a)): a turn cut off after it"}
+          elif $r.stop_reason == "max_tokens" then {cause: "its last result (\(ev($lr))) stopped at max_tokens: its reply was cut off", causeKind: "max_tokens"}
+          elif $l != null and $all[$l].message.stop_reason == "max_tokens" then {cause: "the last answer of a model (\(ev($l))) stopped at max_tokens: its reply was cut off", causeKind: "max_tokens"}
+          else {cause: null} end end) catch {cause: "the session output could not be read as a clean end"}) as $end
+  | $end.cause as $cause
+  | ($end.causeKind // null) as $causeKind
   | ($cause == null) as $ok
   | {model: $m, effort: $e, sec: $s}
     + (if $u == null then {unread: (if ($all | length) == 0 then "the session output holds no event" else "the session output holds no token usage" end)}
@@ -113,5 +115,6 @@
           | if $a > 0 then $d / $a * 1000 | round / 1000 else null end end),
         models: (if $bm == null then null else $bm | keys end), byModel: $bm} + ($rq // {})) catch null),
        ok: $ok}
-    # cause (above), which each writer of a step line takes off with ok, as the record check refuses it.
+    # cause and causeKind (above), which each writer of a step line takes off with ok, as the record check refuses them.
     + (if $cause == null then {} else {cause: $cause} end)
+    + (if $causeKind == null then {} else {causeKind: $causeKind} end)

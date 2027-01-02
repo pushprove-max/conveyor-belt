@@ -227,7 +227,7 @@ class TestAuditCost(unittest.TestCase):
             self.assertEqual(cz["state"], "exact")
             self.assertTrue(cz["complete"])
 
-            # Positive sub-cent amount stays strictly > 0.
+            # Positive sub-cent amount stays strictly > 0 and below $0.01.
             auditcost.update_usage(acts, "222222222222", {
                 "attemptId": "w1.m0.t1", "state": "final", "cli": "claude", "model": MODEL_SONNET,
                 "usage": {"input": 10, "write": 0, "write1h": 0, "read": 0, "output": 1},
@@ -235,6 +235,19 @@ class TestAuditCost(unittest.TestCase):
             cs = auditcost.read_cost(acts, "222222222222", {"state": "done", "model": MODEL_SONNET})
             self.assertGreater(cs["usd"], 0)
             self.assertLess(cs["usd"], 0.01)
+
+            # Bug it catches (F5): 10,000 tokens at $0.99998/1M = $0.0099998 must stay strictly < 0.01 (not round to 0.01).
+            auditcost.update_usage(acts, "666666666666", {
+                "attemptId": "w1.m0.t1", "state": "final", "cli": "claude", "model": "acme-subcent",
+                "usage": {"input": 10000, "write": 0, "write1h": 0, "read": 0, "output": 0},
+            })
+            cs_edge = auditcost.read_cost(
+                acts, "666666666666", {"state": "done", "model": "acme-subcent"},
+                prices={"acme-subcent": {"input": 0.99998, "output": 0.0, "cacheRead": 0.0}},
+            )
+            self.assertGreater(cs_edge["usd"], 0)
+            self.assertLess(cs_edge["usd"], 0.01)
+            self.assertAlmostEqual(cs_edge["usd"], 0.0099998, places=7)
 
             # Unavailable pricing returns usd=None and state=unavailable.
             auditcost.update_usage(acts, "333333333333", {
@@ -371,8 +384,14 @@ class TestAuditCost(unittest.TestCase):
             })
             full = auditcost.read_cost(acts, RUN_A, {"state": "done", "model": "gpt-6.2-sol"})
             cached = auditcost.read_cost(acts, RUN_B, {"state": "done", "model": "gpt-6.2-sol"})
-            if full["usd"] is not None and cached["usd"] is not None:
-                self.assertLess(cached["usd"], full["usd"])
+            # Bug it catches (F6): fail if pricing returns null/non-exact instead of skipping the assertion.
+            self.assertIsNotNone(full["usd"])
+            self.assertIsNotNone(cached["usd"])
+            self.assertEqual(full["state"], "exact")
+            self.assertEqual(cached["state"], "exact")
+            self.assertAlmostEqual(full["usd"], 0.003, places=6)
+            self.assertAlmostEqual(cached["usd"], 0.00129, places=6)
+            self.assertLess(cached["usd"], full["usd"])
 
     def test_invalid_run_id_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -505,6 +524,31 @@ class TestAuditCost(unittest.TestCase):
             cz = auditcost.read_cost(acts, RUN_B, {"state": "stopped", "model": MODEL_SONNET})
             self.assertIsNone(cz["usd"])
             self.assertFalse(cz["complete"])
+
+            # Bug it catches (F1, E1): Claude result with full usage and stop_reason max_tokens sets ok=false in
+            # sessionread.jq even though all tokens are accounted for; structured causeKind must keep it exact regardless of wording.
+            auditcost.update_usage(acts, RETRY_A, {
+                "attemptId": "w1.m0.t1", "state": "final", "cli": "claude", "model": MODEL_SONNET,
+                "usage": {"input": 500, "write": 0, "write1h": 0, "read": 0, "output": 50},
+                "ok": False,
+                "causeKind": "max_tokens",
+            })
+            cmt = auditcost.read_cost(acts, RETRY_A, {"state": "done", "model": MODEL_SONNET})
+            self.assertGreater(cmt["usd"], 0)
+            self.assertEqual(cmt["state"], "exact")
+            self.assertFalse(cmt["estimated"])
+            self.assertTrue(cmt["complete"])
+            # Any other ok=false cause (missing result, error) still stays estimated and incomplete.
+            auditcost.update_usage(acts, "777777777777", {
+                "attemptId": "w1.m0.t1", "state": "final", "cli": "claude", "model": MODEL_SONNET,
+                "usage": {"input": 500, "write": 0, "write1h": 0, "read": 0, "output": 50},
+                "ok": False,
+                "causeKind": "other",
+            })
+            cnr = auditcost.read_cost(acts, "777777777777", {"state": "stopped", "model": MODEL_SONNET})
+            self.assertEqual(cnr["state"], "estimated")
+            self.assertTrue(cnr["estimated"])
+            self.assertFalse(cnr["complete"])
 
     # Bug it catches (#4963 E15): Audits that complete with modelSkipped=true and no usage file must show $0.00 exact.
     def test_model_skipped_completed_audit_reports_verified_zero(self):

@@ -39,12 +39,13 @@ window.DASH_APP.part('heals-coverage', () => {
     return JSON.stringify([c.usd, c.state, c.freshness, c.complete, c.estimated, c.pendingCall, c.unpriced,
       c.error, c.model, c.cli, c.effort]);
   }
-  function costStale(prev, next) {
+  function costStale(prev, next, opts) {
     if (!prev || !next || prev.id !== next.id) return false;
     const pc = prev.cost, nc = next.cost;
     if (!isObj(pc)) return false;
     if (!isObj(nc)) return true;
-    if (pc.state === 'error' || nc.state === 'error') return false;
+    if (nc.state === 'error') return false;
+    if (pc.state === 'error') return !opts?.fresh;
     const ps = typeof pc.seq === 'number' && Number.isFinite(pc.seq) ? pc.seq : null;
     const ns = typeof nc.seq === 'number' && Number.isFinite(nc.seq) ? nc.seq : null;
     if (ps !== null && ns !== null && ps !== ns) return ns < ps;
@@ -86,7 +87,7 @@ window.DASH_APP.part('heals-coverage', () => {
     const est = Boolean(cost.estimated);
     const subCent = usd > 0 && usd < 0.01;
     const amt = usd === 0 ? '$0.00' : subCent ? '<$0.01' : fmt(usd, false);
-    const exact = usd === 0 ? '$0.00' : `$${usd < 0.000001 ? usd.toExponential(2) : usd.toFixed(6).replace(/0+$/, '').replace(/\.$/, '.00')}`;
+    const exact = usd === 0 ? '$0.00' : `$${usd < 0.000001 ? usd.toExponential(2) : (subCent && Number(usd.toFixed(6)) >= 0.01 ? String(usd) : usd.toFixed(6).replace(/0+$/, '').replace(/\.$/, '.00'))}`;
     let label = `${est ? '~' : ''}${amt}${est ? ' est.' : ''}`;
     const notes = [`${exact}${est ? ' estimated' : ''}`];
     if (cost.pendingCall && isActive) {
