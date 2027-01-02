@@ -13,7 +13,8 @@
 # split at its model's price (card_costs), and a model with no price leaves it unpriced, never guessed; agy reports no
 # cache writes (write and write1h 0). stats: its turns (num_turns), its tool calls by tool (each tool step that ended)
 # and the cache hit (the cache reads of all input). ok: the result's status is SUCCESS. With no result and no step
-# usage, or a result with no whole usage, unread says why.
+# usage, or a result with no whole usage, unread says why. agyId, the conversation id, only when the caller names agyid
+# true (planspend()): a card line has no such field, and the records refuse a line with one.
 [inputs | fromjson? // empty | objects] as $all
   | def n: if type == "number" then . else null end;
   ([$all[] | select(.event == "result") | .result | objects] | last) as $r
@@ -35,7 +36,7 @@
     + (if $k != null then {tokens: {claude: ($k.input + $k.output)}, usage: $k}
        elif $r != null then {unread: "the agy result holds no whole token usage"}
        else {unread: (if ($all | length) == 0 then "the agy output holds no event" else "the agy output holds no result" end)} end)
-    + (if $cid != null then {agyId: $cid} else {} end)
+    + (if $cid != null and $ARGS.named.agyid == true then {agyId: $cid} else {} end)
     + {stats: {turns: ($r.num_turns? | n),
         tools: ([$all[] | select(.event == "step_update") | .step_update | objects | select(.step_type == "tool" and .state == "DONE") | .tool_name | strings]
           | group_by(.) | map({key: .[0], value: length}) | from_entries),
