@@ -320,6 +320,10 @@ class TerminalPruneRouteTests(unittest.TestCase):
             'ct-dead1', 'ct-dead1', 'ct-dead2', 'ct-live', 'ct-mixed', 'ct-raced',
             'ct-empty', 'ct-bad', 'ct-wrong', 'ct-gone', 'host-ct-remdead', 'host-ct-remlive',
         ]
+        # Catch duplicate classify_panes_dead copies drifting between prune and browser reaping.
+        self.assertIs(ds._term_prune.classify_panes_dead, ds._term_browser._cb_slots.classify_panes_dead)
+        self.assertIs(ds._term_browser._cb_browserd.classify_panes_dead, ds._term_browser._cb_slots.classify_panes_dead)
+
         # Bug (F1, #4665): remote prune must not invoke unstubbed remote browser SSH.
         with mock.patch.object(ds._term, 'term_tmux_run', side_effect=fake_local), \
                 mock.patch.object(ds._term_host, '_term_require_remote_host', return_value=('buildbox', 'box', None, {})), \

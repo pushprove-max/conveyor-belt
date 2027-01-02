@@ -145,10 +145,11 @@ def repo_key(repo: str) -> str:
 
 
 def classify_panes_dead(stdout: str, expected_sid: str) -> str:
-    """Mirror dashboard_server_term_prune.classify_panes_dead semantics (fail closed).
+    """Classify tmux list-panes output ('<session_name>\\t<pane_dead>') for expected_sid (fail closed).
 
     Returns 'dead' only when at least one row is present and every row is '<expected_sid>\\t1';
-    returns 'mixed', 'live', or 'unverifiable' otherwise.
+    returns 'mixed' when both dead and live rows appear, 'live' when only live rows appear,
+    or 'unverifiable' when empty, malformed, or naming another session.
     """
     lines = stdout.splitlines()
     if not lines:

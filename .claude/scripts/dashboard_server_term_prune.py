@@ -27,28 +27,7 @@ def parse_prune_body(body):
     return out
 
 
-def classify_panes_dead(stdout, expected_sid):
-    """Classify tmux list-panes output ('<session_name>\\t<pane_dead>') for expected_sid.
-    Returns 'dead' only when at least one row is present and every row is '<expected_sid>\\t1';
-    returns 'mixed', 'live', or 'unverifiable' otherwise (fail closed)."""
-    lines = stdout.splitlines()
-    if not lines:
-        return 'unverifiable'
-    saw_dead = False
-    saw_live = False
-    for line in lines:
-        parts = line.split('\t')
-        if len(parts) != 2 or parts[0] != expected_sid or parts[1] not in ('0', '1'):
-            return 'unverifiable'
-        if parts[1] == '1':
-            saw_dead = True
-        else:
-            saw_live = True
-    if saw_dead and saw_live:
-        return 'mixed'
-    if saw_live:
-        return 'live'
-    return 'dead' if saw_dead else 'unverifiable'
+classify_panes_dead = _term_browser._cb_slots.classify_panes_dead
 
 
 def _prune_one_local(session_id):
