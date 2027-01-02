@@ -4,7 +4,7 @@
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { cssAt, read, full, withOpen, next, tick, cases, panel, iso, settle, deliver, advance, lostBody, makeFakeRaf, makeFakeVisualViewport, TA } from './dashboard-view.helpers.mjs';
+import { cssAt, read, full, EMPTY, withOpen, next, tick, cases, panel, iso, settle, deliver, advance, lostBody, makeFakeRaf, makeFakeVisualViewport, TA } from './dashboard-view.helpers.mjs';
 import { v2, live, two, showAt, coreOf, key, $, V2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -292,6 +292,60 @@ test('a return to File Explorer through Diff Scan after a failed read keeps its 
   $(w, '#sub-explorer').click();
   assert.equal(p.dataset.state, 'ready', 'File Explorer\'s own kept table is drawn over as an error');
   assert.ok(p.querySelector('.panel-note'), 'File Explorer\'s table is kept under its note');
+});
+
+test('Code Audits keeps the full width while Needs you loads and when only another project has items', () => {
+  const w = v2({ width: 1280, query: '?tab=selfheals&view=audits&project=widgetshop' });
+  const dock = $(w, '#action-dock'), pill = $(w, '#pill-needs');
+  assert.ok(dock.hidden, 'no dock before the first snapshot');
+  const waiting = two();
+  waiting.panels.needs = { error: 'read failed', data: null };
+  deliver(w, waiting);
+  assert.ok(dock.hidden);
+  next(w, two());
+  assert.equal(pill.getAttribute('aria-label'), 'Needs you: 0');
+  assert.ok(dock.hidden);
+  const later = two();
+  later.panels.needs.data.cards.waiting[0].repo = 'widgetshop';
+  next(w, later);
+  assert.equal(pill.getAttribute('aria-label'), 'Needs you: 1');
+  assert.ok(dock.hidden, 'live updates cannot reopen the dock');
+  next(w, two());
+  pill.click();
+  assert.equal(dock.hidden, false);
+  key(w, 'n');
+  assert.ok(dock.hidden);
+});
+
+for (const width of [1280, 660, 390]) {
+  test(`a delayed positive Needs you count opens only on wide screens at ${width}px`, () => {
+    const w = v2({ width, query: '?tab=overview' }), dock = $(w, '#action-dock');
+    assert.ok(dock.hidden);
+    deliver(w, full());
+    assert.equal(dock.hidden, width !== 1280);
+    const empty = full();
+    empty.panels.needs.data = EMPTY.needs;
+    next(w, empty);
+    assert.equal(dock.hidden, width !== 1280, 'zero after startup leaves the dock alone');
+  });
+}
+
+test('a manual close while Needs you loads wins over a positive count', () => {
+  const w = v2({ width: 1280, query: '?tab=overview' }), dock = $(w, '#action-dock');
+  key(w, 'n');
+  assert.equal(dock.hidden, false);
+  $(w, '#dock-close-btn').click();
+  deliver(w, full());
+  assert.ok(dock.hidden);
+});
+
+test('dock=open shows Needs you before the count arrives and stays open at zero', () => {
+  const w = v2({ width: 390, query: '?tab=plan&dock=open' }), dock = $(w, '#action-dock');
+  assert.equal(dock.hidden, false);
+  const empty = full();
+  empty.panels.needs.data = EMPTY.needs;
+  deliver(w, empty);
+  assert.equal(dock.hidden, false);
 });
 
 test('the phone dock does not hide Tests on load or Model prices after a dock link', () => {

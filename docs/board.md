@@ -2195,7 +2195,9 @@ Menu stays open after the first click on **Restart feed**, so you can give the s
 At 720 pixels or less, the **Needs you** dock starts closed. It fills the screen when you open it.
 When you open another Board view, the dock closes so you can see it. This also works when you
 select **Open** in a notification or use a keyboard shortcut.
-On wider screens, the dock starts open on the right.
+On wider screens, the dock stays closed until the Board reads the **Needs you** count for the projects
+you selected. If the count is above zero, the dock opens on the right except on **Terminal** and **Plan**.
+Later changes to the count leave the dock as you set it.
 
 Use `dock=closed` or `dock=open` in the page's address (`index.html?dock=closed`) to set how the dock starts.
 The page reads this part only when it opens, and does not change it in the address. The dock holds the Needs you
