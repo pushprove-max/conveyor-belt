@@ -436,6 +436,11 @@ async function shoot(b, url, name, width, { wait = false, inert = false, click =
   }
   const h = Math.max(1, Math.min(H, Math.ceil(Number(tall) || 1)));
   await b.send('Emulation.setDeviceMetricsOverride', { width, height: h, deviceScaleFactor: 1, mobile: false }, s);
+  const metrics = await b.send('Page.getLayoutMetrics', {}, s);
+  const contentW = [metrics?.cssContentSize?.width, metrics?.contentSize?.width].find((v) => typeof v === 'number' && Number.isFinite(v));
+  if (contentW !== undefined && contentW > width + 1) {
+    process.stderr.write(`shots: warning: horizontal overflow view=${name} width=${width} excess=${Math.ceil(contentW - width)}\n`);
+  }
   const shot = await b.send('Page.captureScreenshot', { format: 'png' }, s);
   fs.writeFileSync(path.join(out, `${name}-${width}.png`), Buffer.from(shot.data, 'base64'));
   await b.send('Target.closeTarget', { targetId });

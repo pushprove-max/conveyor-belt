@@ -1169,6 +1169,11 @@ Tests:
   - 6: the host has no Playwright Chromium (`shots: no browser on this host`). `conveyor.sh doctor` shows this as a
     note. To add the browser, run `npx playwright install chromium`.
 
+  Before each screenshot, `shots` checks the view's layout width against the requested viewport width. If the content
+  is wider than the viewport by more than 1 CSS pixel, `shots` prints
+  `shots: warning: horizontal overflow view=<name> width=<width> excess=<px>` on stderr. The warning does not fail
+  the run or change the stdout PNG paths or exit code.
+
   The pictures and the run count go when the card ends.
 - `term` lists, reads, messages, and waits on managed `conveyor-term` sessions. Every call uses the `conveyor-term`
   socket checks (mode `0700`, owner match, non-symlink, `-N`, and no inherited `TMUX`) and matches exact session IDs
