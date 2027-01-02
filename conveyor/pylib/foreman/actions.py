@@ -256,7 +256,7 @@ def procedures(args):
         return 2, str(exc)
 
 
-def _ask(repo, proposal, argv, body, card=""):
+def _ask(repo, proposal, argv, body, card="", *, on_plan=None):
     if argv[0] in ("release-run", "land-branch"):
         return common.ask(repo, proposal["main"], *argv, limit=None, merge=True, host=proposal["host"])
     env = {"ASK_IN": "", "CONVEYOR_REVIEWRETRY": card}
@@ -271,7 +271,8 @@ def _ask(repo, proposal, argv, body, card=""):
             f.flush()
             env["ASK_IN"] = f.name
         rc, output = common_filing.ask(repo, proposal["main"], *argv, limit=45, capture=True, merge=True,
-                                       envs=env, host=proposal["host"])
+                                       envs=env, host=proposal["host"],
+                                       copy_plan=argv[0] == "planissues", on_plan=on_plan)
         return rc, out.getvalue() + output
 
 
@@ -405,15 +406,16 @@ def _prepare(history, proposal, verb, args, rid):
 
 def _execute(history, act, proposal, argv, body, key, call):
     repo, verb, args, rid = (act[k] for k in ("project", "verb", "args", "rulingId"))
+    filed = []
     if verb == "procedures":
         rc, output = procedures(args)
     elif verb == "plan-drop":
         rc, output = 0, f"Dropped {args[0]}"
     else:
-        rc, output = _ask(repo, proposal, argv, body)
+        rc, output = _ask(repo, proposal, argv, body, on_plan=filed.append)
     if verb == "planissues":
         refs = [line for line in output.splitlines() if REF.fullmatch(line) and common_filing.LINK.fullmatch(line)]
-        if not rc and rid and not filing_plan.filed(argv[1], proposal["files"], output):
+        if not rc and rid and not filing_plan.filed(filed[-1] if filed else argv[1], proposal["files"], output):
             rc, output = 1, output + "\nCheck the filed plan path and checksum on the host."
         return _result(history, call, key, rc, output, refs)
     return _result(history, call, key, rc, output)

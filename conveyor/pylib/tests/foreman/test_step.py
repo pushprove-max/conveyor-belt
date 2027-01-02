@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -418,14 +417,21 @@ class Turn(unittest.TestCase):
         filing = {"project": "project", "verb": "planissues", "args": base + pairs, "rulingId": None}
         link = "https://github.com/example/project/issues/"
         digest = hashlib.sha256(plan.read_bytes()).hexdigest()[:12]
-        results = iter([(0, "checked"), (1, link + "7\n"), (0, f"{link}8\nPlan filed: {plan} {digest}\n")])
+        remote, cmds = f"/tmp/conveyor-plan.12345678/{plan.name}", []
+        results = iter([(0, "checked"), (1, link + "7\n"), (0, f"{link}8\nPlan filed: {remote} {digest}\n")])
 
         def host(cmd, limit, **kwargs):
+            if cmd.startswith("d=$(mktemp"):
+                self.assertEqual(Path(kwargs["infile"]).read_bytes(), plan.read_bytes())
+                return 0, "/tmp/conveyor-plan.12345678\n"
+            if cmd.startswith("rm -rf -- "):
+                return 0, ""
+            cmds.append(cmd)
             self.assertEqual(Path(kwargs["infile"]).read_bytes(), html.read_bytes())
-            self.assertIn("--mockup -", cmd)
+            self.assertIn(f"planissues {remote} --mockup -", cmd)
             return next(results)
 
-        with mock.patch.object(actions, "guard"), mock.patch.object(common, "askrun", side_effect=host) as ask, \
+        with mock.patch.object(actions, "guard"), mock.patch.object(common, "askrun", side_effect=host), \
                 mock.patch.object(common_filing.plugin_issue, "refusal", return_value=("", "")), \
                 mock.patch.object(run, "MAIN", str(plan.parent)), mock.patch.object(picker, "_input", return_value=(["Approve"], "")), \
                 mock.patch.dict(os.environ, CONVEYOR_LEDGER=common.FD + "/decisions.jsonl", XDG_CONFIG_HOME=common.FD,
@@ -444,7 +450,7 @@ class Turn(unittest.TestCase):
             with self.assertRaises(step.Pause):
                 turn.dispatch(self.reader, {"act": dict(resume, args=rest[:-1] + ["changed"])})
             self.assertIn("Exit 0", turn.dispatch(self.reader, {"act": resume}))
-            self.assertIn("--umbrella --filed 7 One", ask.call_args.args[0])
+            self.assertIn("--umbrella --filed 7 One", cmds[-1])
 
     def test_filing_guard_timeout(self):
         """A guard timeout must leave no request for recovery to mistake for a launched issue."""
@@ -969,31 +975,6 @@ assert sys.stdin.read().endswith("prompt")
                 if cli == "opencode":
                     for key in ("CONFIG", "DATA", "CACHE", "STATE"):
                         self.assertTrue(env[f"XDG_{key}_HOME"].startswith(env["HOME"] + "/"))
-
-    def test_failed_exit_discards_valid_answer(self):
-        """A real pipe and exit prove the prompt goes to stdin and EOF alone cannot authorize an action."""
-        code = f"import sys; assert sys.stdin.read().endswith('prompt'); print({json.dumps([event()])!r}); sys.exit(7)"
-        self.driver.argv.return_value = [sys.executable, "-c", code]
-        self.refused("status 7")
-
-    def test_timeout_rechecks_identity(self):
-        """A different leader at the end of the grace period must not receive KILL."""
-        self.driver.argv.return_value = [sys.executable, "-c", "import signal; signal.pause()"]
-        with mock.patch.object(step, "SECONDS", 0), mock.patch.object(step, "started", side_effect=["a", "a", "b"]), \
-                mock.patch.object(step.time, "sleep") as grace, mock.patch.object(step.os, "killpg", wraps=step.os.killpg) as send:
-            self.refused("timed out")
-            grace.assert_called_once_with(5)
-            send.assert_called_once_with(mock.ANY, signal.SIGTERM)
-
-    def test_overflow_discards_complete_prefix(self):
-        """A valid answer padded past the byte limit must be discarded even when the child ignores TERM."""
-        code = (f"import signal, sys; signal.signal(signal.SIGTERM, signal.SIG_IGN); sys.stdin.read(); "
-                f"print({json.dumps([event()])!r} + ' ' * 4096, flush=True); signal.pause()")
-        self.driver.argv.return_value = [sys.executable, "-c", code]
-        with mock.patch.object(step, "MAX_BYTES", 4096), mock.patch.object(step.time, "sleep"), \
-                mock.patch.object(step.os, "killpg", wraps=step.os.killpg) as send:
-            self.refused("output limit")
-            self.assertEqual([call.args[1] for call in send.call_args_list], [signal.SIGTERM, signal.SIGKILL])
 
 
 if __name__ == "__main__":

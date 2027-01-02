@@ -787,12 +787,20 @@ def ask_cmd(args):
             _err(f"foreman: ask: mockup: {rest[2]} is not a file that can be read: nothing stored")
             return 1
         return common_filing.ask(repo, main, "mockup", rest[1], "-", envs={"ASK_IN": rest[2]})[0]
-    # `planissues <plan file> --mockup <file> ...`: the mockup is on this machine too, so it goes the same way.
-    if rest[0] == "planissues" and len(rest) >= 4 and rest[2] == "--mockup" and rest[3] != "-":
-        if not (os.path.isfile(rest[3]) and os.access(rest[3], os.R_OK)):
-            _err(f"foreman: ask: planissues: the mockup {rest[3]} is not a file that can be read: nothing filed")
+    # `planissues <plan file> [--mockup <file>] ...`: the mockup goes on stdin (ASK_IN) and the command reads `-`;
+    # over ssh, common_filing.ask copies the plan to a temp folder on the host after local checks pass.
+    if rest[0] == "planissues" and len(rest) >= 2:
+        host = "" if os.environ.get("CONVEYOR_FOREMAN_ASK") else common.host_ssh()
+        if host and not (os.path.isfile(rest[1]) and os.access(rest[1], os.R_OK)):
+            _err(f"foreman: ask: planissues: the plan {rest[1]} is not a file that can be read: nothing filed")
             return 1
-        return common_filing.ask(repo, main, *rest[:3], "-", *rest[4:], envs={"ASK_IN": rest[3]})[0]
+        kw = {}
+        if len(rest) >= 4 and rest[2] == "--mockup" and rest[3] != "-":
+            if not (os.path.isfile(rest[3]) and os.access(rest[3], os.R_OK)):
+                _err(f"foreman: ask: planissues: the mockup {rest[3]} is not a file that can be read: nothing filed")
+                return 1
+            rest, kw["envs"] = [*rest[:3], "-", *rest[4:]], {"ASK_IN": rest[3]}
+        return common_filing.ask(repo, main, *rest, **kw, **({"copy_plan": True} if host else {}))[0]
     # `release-run skip` and `land-branch` wait for the host command to finish, so run them with no ask time limit
     # (matching actions.py) instead of stopping at the 45-second default ASK_LIMIT.
     if rest[:2] == ["release-run", "skip"] or rest[:1] == ["land-branch"]:

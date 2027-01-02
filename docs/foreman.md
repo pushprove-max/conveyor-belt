@@ -1094,8 +1094,8 @@ A card that moves from one step to the next, as from build to review, gives no w
 
 When you approve a plan, the Foreman files all of its issues with one command:
 `foreman.sh ask <project> planissues <plan-file> <title 1> <body 1> <title 2> <body 2>...` (`conveyor.sh
-planissues`). It files at most 40 issues, held, in the order given. The plan file is read on the machine of the
-project's record, and it can be at most 1 MiB.
+planissues`). It files at most 40 issues, held, in the order given. The plan file is on the Foreman's machine, and
+the command sends it to the project's machine. It can be at most 1 MiB.
 
 Before it files an issue, the command finds each item of the plan in the bodies. An item is a line outside a fenced
 code block that starts with `- `, `* ` or `<n>. `, after any indent. A table row and a heading are not items. The
@@ -1146,8 +1146,9 @@ the command before it files an issue. Each body gets the checks of `foreman.sh a
 ends with the line `Plan: <plan file name> <first 12 hex of the plan's sha256>`. When the command fails after it filed
 some issues, it names them. The filing hook refuses a `gh issue create` of a body with a `Plan:` line, and the
 refusal names `ask <project> planissues`. Once all the issues are filed, the command also shows the line
-`Plan filed: <the plan's full path> <the same 12 hex>`. The path is where the command read the plan: a relative plan
-path is read in the project's main checkout. A plan whose full path holds a control character, such as a line break,
+`Plan filed: <the plan's full path> <the same 12 hex>`. The path is where the command read the plan: with no ssh
+target, a relative plan path is read in the project's main checkout; over ssh, `foreman.sh ask` reads it in the
+Foreman's current directory and copies it to a temporary folder on the project's machine. A plan whose full path holds a control character, such as a line break,
 stops the command before it files an issue.
 
 Conveyor saves a copy of the plan when it files the issues. When a card starts, Conveyor checks the copy against

@@ -6,6 +6,7 @@ benefit_line, and askfiling), and the filing hooks' shared state in the folder o
 (ends, mark, unmark, kept_file, kept_put, kept_hold). SF and TID are set by the caller (main.py)."""
 import os
 import re
+import shlex
 import sys
 import time
 
@@ -107,7 +108,30 @@ def _drawn(text, main, part, parts, project=""):
     return filing_actions.issue_no_actions(text) or filing_data.issue_no_data(text, main, part, parts, project=project)
 
 
-def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.INHERIT, envs=None, host=None):
+def _filing_limit(limit, parts, plan=False, umbrella=False):
+    children = (parts - 1 if umbrella else 0) if plan else parts
+    return limit + GHWAIT * (GHWRITES * (parts or 1) + GHATTACH * children)
+
+
+def _plan_push(plan, host, lim):
+    """Copy local plan to a new temp dir on host under its basename; (dir, remote_path, 0), or ("", "", rc) on error."""
+    name = os.path.basename(plan)
+    cmd = (
+        'd=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-plan.XXXXXXXX") || exit; '
+        f'if cat > "$d/"{shlex.quote(name)} && rp=$(cd -- "$d" && pwd -P); then printf "%s\\n" "$rp"; '
+        'else rc=$?; rm -rf -- "$d"; exit "$rc"; fi'
+    )
+    rc, out = common.askrun(cmd, lim, err=common.INHERIT, infile=plan, host=host)
+    rdir = out.rstrip("\n")
+    if (rc != 0 or not rdir.startswith("/") or any(ord(c) < 32 or ord(c) == 127 for c in rdir)
+            or not os.path.basename(rdir).startswith("conveyor-plan.")):
+        print(f"foreman: ask: planissues: could not copy the plan {plan} to {host}: nothing filed", file=sys.stderr)
+        return "", "", rc or 1
+    return rdir, f"{rdir}/{name}", 0
+
+
+def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.INHERIT, envs=None, host=None,
+        copy_plan=False, on_plan=None):
     """lib.sh ask: one Conveyor command of a record, where the record is (common.ask), reading the file ASK_IN names
     (else nothing). Its stdout is this process's own, or comes back with capture (stderr with it with merge, else to
     err: this process's own by default). An issue it files (card, testissue, parts <parent> --new, planissues) is refused (exit
@@ -157,10 +181,27 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
             return 2, ""
         if note:
             print(f"foreman: {note}", file=sys.stderr)
-    cmd = common.ask_line(repo, main, args, e)
     if args[0] in ("parts", "planissues") and k == 0:  # no body: nothing is filed, so it runs as any other ask
+        cmd = common.ask_line(repo, main, args, e)
         return report(common.askrun(cmd, lim, err=common.INHERIT, infile=infile, inherit=True, host=target))
-    return askfiling(repo, cmd, lim, k, infile, plan, umbrella=umbrella, host=host), ""
+    rdir = ""
+    if copy_plan and plan and target:
+        rdir, rplan, prc = _plan_push(args[1], target, _filing_limit(lim, k, plan, umbrella))
+        if prc != 0:
+            return prc, ""
+        if on_plan is not None:
+            on_plan(rplan)
+        args = (args[0], rplan, *args[2:])
+    try:
+        cmd = common.ask_line(repo, main, args, e)
+        return askfiling(repo, cmd, lim, k, infile, plan, umbrella=umbrella, host=host), ""
+    finally:
+        if rdir:
+            rm_rc, _ = common.askrun(f"rm -rf -- {shlex.quote(rdir)}", max(lim, GHWAIT),
+                                     err=common.INHERIT, host=target)
+            if rm_rc != 0:
+                print(f"foreman: ask: planissues: could not remove temporary folder {rdir} on {target}",
+                      file=sys.stderr)
 
 
 def _planfailed(repo, how, rc, u, umbrella):
@@ -186,8 +227,7 @@ def askfiling(repo, cmd, limit, parts, infile, plan=False, *, umbrella=False, ho
     (parts: a split's number of parts, a plan's number of issues, or 0 for one issue).
     It prints the command's output; failed after the issue's link (or a split's
     parts, or a plan's issues), it says what was filed and must not be filed again."""
-    children = (parts - 1 if umbrella else 0) if plan else parts
-    lim = limit + GHWAIT * (GHWRITES * (parts or 1) + GHATTACH * children)
+    lim = _filing_limit(limit, parts, plan, umbrella)
     rc, out = common.askrun(cmd, lim, err=common.INHERIT, infile=infile, host=host, merge=host is not None)
     out = out.rstrip("\n")
     if out:
