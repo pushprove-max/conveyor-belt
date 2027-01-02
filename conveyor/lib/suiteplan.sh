@@ -524,7 +524,7 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
   jq -e 'has("error") | not' <<<"$plan" > /dev/null || { echo "conveyor: $(jq -r .error <<<"$plan"); nothing filed" >&2; exec {lock}>&-; return 2; }
   # A pattern scan's card of a dismissed or closed pattern (psheld()), or an audit's card of a dismissed, filed,
   # landed or verified finding (ca_held()), is not filed (spfileheld()).
-  spfileheld "$act" "$(jq -c .todo <<<"$plan")" || { rc=$?; exec {lock}>&-; return "$rc"; }
+  spfileheld "$act" "$(jq -c .todo <<<"$plan")" "$f" || { rc=$?; exec {lock}>&-; return "$rc"; }
   mapfile -t todo < <(jq -c '.todo[]' <<<"$plan")
   if [ -n "$priority" ] && { [ "${CA_FORCE_HELD:-false}" = true ] || jq -e --slurpfile rec <(printf '%s' "$rec") '
       ([.todo[].pairId | strings] | unique) as $pids
@@ -553,7 +553,7 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
     n=$(jq -r .n <<<"$k") w=$(jq -r .wave <<<"$k")
     # A dismissal, closing or filing made while the cards before this one were filed stands too (pscardok()/ca_cardok(), under the store's lock).
     [ "$act" != pattern-scan ] || pscardok "$k" "$what $id" || { r=1; break; }
-    [ -z "$priority" ] || ca_cardok "$k" "$what $id" || { r=1; break; }
+    [ -z "$priority" ] || ca_cardok "$k" "$what $id" "" "" "$f" || { r=1; break; }
     # The `Depends on:` lines go before its `## Done when` section, as a split's slices have them (splitfile(), lib/slices.sh), else at its end.
     body=$(jq -r --argjson f "$(jq -c '.filed // {}' "$f")" '(.depends | map("Depends on: " + $f[tostring]) | join("\n")) as $d | (.body | split("\n")) as $l
       | (first($l | to_entries[] | select(.value | test("^\\s*##\\s+Done when\\s*$"; "i")) | .key) // null) as $i
@@ -573,13 +573,13 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
   return "$((r ? r : qerr))"
 }
 # Only suite plans have no store to check or update.
-spfileheld() { # <act> <todo json>
-  local out
+spfileheld() { # <act> <todo json> [scan record path]
+  local out rec=${3:-}
   if [ "$1" = pattern-scan ]; then
     out=$(psheld "$2") || { echo "conveyor: the patterns store $TESTACTS/$PSSTORE does not read; nothing filed" >&2; return 1; }
   elif [ "$1" = suite-plan ]; then return 0
   elif ca_spec "$1"; then
-    out=$(ca_held "$2") || { echo "conveyor: the $CA_LABEL findings store $TESTACTS/$CA_STORE does not read; nothing filed" >&2; return 1; }
+    out=$(ca_held "$2" "$rec") || { echo "conveyor: the $CA_LABEL findings store $TESTACTS/$CA_STORE does not read; nothing filed" >&2; return 1; }
   else echo "conveyor: unknown filing action $1; nothing filed" >&2; return 2; fi
   [ -z "$out" ] || { echo "conveyor: $out; nothing filed" >&2; return 2; }
 }

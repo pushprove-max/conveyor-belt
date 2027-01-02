@@ -11,9 +11,30 @@
 . "${BASH_SOURCE[0]%/*}/codeaudit-preview.sh" || return 1 # ca_preview_*(): read-only preview and prepared-scan reuse
 
 CA_BATCHBODYMAX=60000
-CA_HELD='IN("Dismissed", "Filed", "Landed")'
+CA_HELD_JSON='["Dismissed", "Filed", "Landed"]'
+CA_HELD="IN(${CA_HELD_JSON:1:${#CA_HELD_JSON}-2})"
 CA_DOSSIERPIDS='[objects | .candidates | arrays // [] | .[] | objects | .pairIds | arrays // [] | .[] | strings] | unique'
-CA_STOREOK='if length == 1 then .[0] else null end | objects | select(.findings | type == "array") | select(.findings | all(.[]; type == "object" and (.pairId | type) == "string"))'
+CA_PAIR_META='def ca_fmt_loc:
+  if type == "object" then
+    "\(.path):\(.line // .startLine // "")"
+    + (if (.endLine // null) != null and .endLine != (.line // .startLine // "") then "-\(.endLine)" else "" end)
+    + (if (.symbol // "") != "" then " | \(.symbol)" else "" end)
+  else null end;
+def ca_pair_meta($doc):
+  [($doc.candidates // [])[] | . as $c | ($c.pairIds[]? | {
+    key: .,
+    value: {
+      detector: ($c.kind // $c.detector // null),
+      endpoints: (if ($c.pairs[.] | type) == "array" and ($c.pairs[.] | length) == 2
+                  then [($c.pairs[.][0] | ca_fmt_loc), ($c.pairs[.][1] | ca_fmt_loc)]
+                  else null end),
+      location: (if ($c.pairs[.] | type) == "array" and ($c.pairs[.] | length) == 2
+                 then "\($c.pairs[.][0] | ca_fmt_loc) ↔ \($c.pairs[.][1] | ca_fmt_loc)"
+                 elif ($c.locations[0] | type) == "object" then ($c.locations[0] | ca_fmt_loc)
+                 else null end)
+    }
+  })] | from_entries;'
+CA_STOREOK='if length == 1 then .[0] else null end | objects | select(.findings | type == "array") | select(.findings | all(.[]; type == "object" and (.pairId | type) == "string")) | select((has("legacyFindings") | not) or ((.legacyFindings | type) == "array" and (.legacyFindings | all(.[]; type == "object" and (.pairId | type) == "string"))))'
 CA_EMPTY='{"version": 1, "watermarkSha": null, "lastScanId": null, "lastScanAt": null, "lastCoverage": null, "findings": []}'
 
 CA_PUBLIC_NOCARD=false
@@ -420,7 +441,8 @@ FOR: <pairId>
 <issue body with ## Cause, ## Design, and ## Done when section with at least one bullet>
 END CARD
 
-The canonical quote must overlap a location listed for this candidate. The copy quote must overlap a location for the same candidate or name one of its symbols in the quoted code.
+Output exactly one verdict (either one FINDING+CARD block or one SKIP line) for every unhandled pairId listed in each candidate's pairs map (omit any pairId listed as already handled below); do not omit any other pairId, duplicate a verdict, or mix decisions for a pairId.
+For each pairId, CANONICAL and COPY must match that pairId's two mapped endpoints in pairs[pairId] (same path, exact symbol, and overlapping line range; either endpoint may be CANONICAL and the other COPY).
 Canonical and copy spans must not overlap, and both quotes must match the pinned commit byte-for-byte. Name no person, email address, link, handle, or home path."
       ;;
     *) return 2 ;;
@@ -588,7 +610,7 @@ ca_prompt() { # <sha> <area or null> <held map json> <filtered dossier json>
 # skips model execution with 0 spend when no actionable candidates remain, and routes both 1-batch and multi-batch runs
 # through ca_waves().
 ca_run() { # <the record> <worktree>
-  local ca_scope='' ca_digest='' ca_fd='' prior_result=null facts ca_deadline=$((EPOCHSECONDS + TESTACTION_TIMEOUT))
+  local ca_scope='' ca_digest='' ca_resume_why='' ca_fd='' prior_result=null facts ca_deadline=$((EPOCHSECONDS + TESTACTION_TIMEOUT))
   local ca_checkpoint='{"findings":[],"cards":[],"skipped":[],"unjudged":[]}'
   local r=$1 wt=$2 id sha area tc f sdir bdir exfile rc=0 stopped='' out cov ex bfiles=() bcount=0 hv me=$BASHPID ssotwh=false need_agy=false ca_direct_hv='' direct_n=0
   local retry_ids attempts='[]'
@@ -608,7 +630,7 @@ ca_run() { # <the record> <worktree>
   preview_id=$(jq -r '.previewId // ""' <<<"$r") || preview_id=''
   if [ -n "$preview_id" ]; then
     ca_land
-    local prc=0
+    local prc=0 ca_preview_why=''
     # ca_preview_use checks the exclusion digest (invariant across Filed -> Landed), copies prepared files,
     # and sets prior_result under one $CA_LOCK hold with no ca_land() after it.
     ca_preview_use "$preview_id" "$r" "$sdir/$id.facts" "$exfile" "$bdir" || prc=$?
@@ -616,7 +638,10 @@ ca_run() { # <the record> <worktree>
       0) ;;
       2) rm -rf "$bdir"; ca_finish "$r" "$f" failed "Cannot lock the $CA_LABEL findings store ($TESTACTS/$CA_LOCK). Check its permissions, then try again." '{}'; taqueue; return 0 ;;
       3) rm -rf "$bdir"; ca_finish "$r" "$f" failed "the $CA_LABEL findings store $TESTACTS/$CA_STORE does not read. Fix or remove that file, then run conveyor.sh testaction $CA_ACT again" '{}'; taqueue; return 0 ;;
-      *) rm -rf "$bdir"; ca_finish "$r" "$f" failed "Preview $preview_id is stale or missing. Prepare a new preview before starting $CA_LABEL audit." '{}'; taqueue; return 0 ;;
+      *)
+        local pmsg="Preview $preview_id is stale or missing."
+        [ -z "$ca_preview_why" ] || pmsg="Preview $preview_id is stale ($ca_preview_why)."
+        rm -rf "$bdir"; ca_finish "$r" "$f" failed "$pmsg Prepare a new preview before starting $CA_LABEL audit." '{}'; taqueue; return 0 ;;
     esac
   else
     [ "$area" = null ] || scan+=(--area "$area")
@@ -650,7 +675,7 @@ ca_run() { # <the record> <worktree>
   bcount=${#bfiles[@]}
   r=$(jq -c --argjson n "$bcount" '.batches=$n' <<<"$r")
   if ! ca_resume; then
-    ca_finish "$r" "$f" failed "Checkpoint missing, incompatible or unreadable. Cannot read or save $CA_LABEL audit progress for $id. Check $facts and $TESTACTS/$CA_STORE." '{}'
+    ca_finish "$r" "$f" failed "${ca_resume_why:-Checkpoint missing, incompatible or unreadable. Cannot read or save $CA_LABEL audit progress for $id. Check $facts and $TESTACTS/$CA_STORE.}" '{}'
     taqueue; return 0
   fi
   if [ "$bcount" = 0 ] && jq -e '.truncated' <<<"$cov" >/dev/null; then
@@ -696,10 +721,18 @@ ca_run() { # <the record> <worktree>
 # Read held IDs and content-dependent exclusions from the same store snapshot.
 ca_handled() {
   [ -e "$TESTACTS/$CA_STORE" ] || { echo '{"ids":[],"fingerprints":{}}'; return 0; }
-  jq -cse --arg scope "${ca_scope:-}" "$CA_STOREOK"' | .continuations[$scope] as $prior
-    | {prior:$prior, ids: [.findings[] | select(.status | '"$CA_HELD"') | .pairId] | unique,
+  local cur ids
+  cur=$(jq -cse "$CA_STOREOK" "$TESTACTS/$CA_STORE") || return 1
+  if [ "$CA_SUB" = ssot ] && [ -n "${REPO:-}" ]; then
+    ids=$(python3 -c 'import json,sys; sys.path.insert(0,sys.argv[2]); from ssotaudit_gate import held_pair_map; print(json.dumps(sorted(held_pair_map(json.load(sys.stdin),sys.argv[1],json.loads(sys.argv[3])))))' \
+      "$REPO" "$CODE/tools" "$CA_HELD_JSON" <<<"$cur" 2>/dev/null) || return 1
+  else
+    ids=$(jq -c '[.findings[] | select(.status | '"$CA_HELD"') | .pairId] | unique' <<<"$cur") || return 1
+  fi
+  jq -c --arg scope "${ca_scope:-}" --slurpfile ids <(printf '%s' "$ids") '.continuations[$scope] as $prior
+    | {prior:$prior, ids:$ids[0],
     fingerprints: (if has("skippedLedger") then .skippedLedger | map_values(.fingerprint) else {} end
-      | if $prior.selectorLimited then . else delpaths([$prior.result.skipped[]? | select(.fingerprint) | [.pairId]]) end)}' "$TESTACTS/$CA_STORE"
+      | if $prior.selectorLimited then . else delpaths([$prior.result.skipped[]? | select(.fingerprint) | [.pairId]]) end)}' <<<"$cur"
 }
 
 # Held statuses ({<pairId>: <status>}) for the given pairIds JSON array (Verified blocks only filing) from
@@ -707,6 +740,13 @@ ca_handled() {
 # Fails on unreadable store.
 ca_gone() { # <pairIds json array> [file]
   [ -e "$TESTACTS/$CA_STORE" ] || { echo '{}'; return 0; }
+  if [ "$CA_SUB" = ssot ] && [ "${2:-scan}" = scan ] && [ -n "${REPO:-}" ]; then
+    python3 -c 'import json,sys; sys.path.insert(0,sys.argv[3]); from ssotaudit_gate import held_pair_map
+with open(sys.argv[1], encoding="utf-8") as fh: store = json.load(fh)
+print(json.dumps(held_pair_map(store, sys.argv[2], json.loads(sys.argv[4]), want=json.load(sys.stdin))))' \
+      "$TESTACTS/$CA_STORE" "$REPO" "$CODE/tools" "$CA_HELD_JSON" <<<"$1" 2>/dev/null
+    return
+  fi
   jq -cse --argjson ids "$1" --arg mode "${2:-scan}" "$CA_STOREOK"' | ($ids | arrays // [] | map(strings | {key: ., value: true}) | from_entries) as $want
     | [.findings[] | select($want[.pairId] and (.status | '"$CA_HELD"' or ($mode == "file" and . == "Verified")))
       | {key: .pairId, value: .status}] | from_entries' "$TESTACTS/$CA_STORE" 2>/dev/null
@@ -754,7 +794,7 @@ ca_parse() { # <text file> <the record> [<dossier file>] [<event cause>] [<model
         | [$tk[] | $f[.]] | map(strings) | join("\n")) // "") as $s
       | "\(.n)\t\(.line)\t\(.pairId | tojson)\t\(.title | tojson)\t\(.body | tojson)\t\($s | tojson)")' <<<"$raw")
   jq -c --argjson bad "$bad" --argjson expected "$pids" --argjson gone "$gone" --arg evcause "$evcause" --arg mspec "$mspec" \
-    --slurpfile dos "$dossier" '
+    --slurpfile dos "$dossier" "$CA_PAIR_META"'
     .skipped |= map(if .pairId then $bad[.pairId] // . else . end)
     | .skipped += [.cards[] | $bad[.pairId] // empty]
     | .cards |= (map(select($bad[.pairId] == null)) | map(del(.line)))
@@ -765,30 +805,24 @@ ca_parse() { # <text file> <the record> [<dossier file>] [<event cause>] [<model
     | ($gone | keys) as $handled
     | (.declined // [] | map(.about)) as $decl
     | (.refusalProse // false) as $rprose
-    | ([($dos[0].candidates // [])[] | . as $c | ($c.pairIds[]? | {
-        key: .,
-        value: {
-          detector: ($c.kind // $c.detector // null),
-          location: (if ($c.locations[0] | type) == "object" then
-              "\($c.locations[0].path):\($c.locations[0].line // $c.locations[0].startLine // "")"
-              + (if (($c.locations[0].symbol // "") != "") then " | \($c.locations[0].symbol)" else "" end)
-            else null end)
-        }
-      })] | from_entries) as $meta
+    | ca_pair_meta($dos[0]) as $meta
     | ($expected - $kept - $vskips - $handled | unique) as $uids
     | .skipped as $sk
     | ($uids | map(. as $pid |
+        (first($sk[] | select(.about == $pid and (.fingerprint | not)) | .why) // null) as $why |
         (if ($decl | index($pid)) != null then "refused"
          elif $evcause != "" then $evcause
          elif $rprose then "refused"
-         elif any($sk[]; .about == $pid) then "invalid_output"
+         elif $why != null then "invalid_output"
          else "no_answer" end) as $c | {
           pairId: $pid,
           detector: ($meta[$pid].detector // null),
           location: ($meta[$pid].location // null),
           cause: $c, tried: (if $mspec=="" then [] else [$mspec] end),
           refusedBy: (if ($c == "refused" or $c == "filtered") and $mspec != "" then $mspec else null end)
-        })) as $unjudged
+        }
+        + (if ($meta[$pid].endpoints // null) != null then {endpoints: $meta[$pid].endpoints} else {} end)
+        + (if $why != null then {reason: ($why | .[0:300])} else {} end))) as $unjudged
     | del(.textKeys, .refusalProse)
     | . + {expectedPairs: ($expected | length), unjudged: $unjudged}' <<<"$raw"
 }
@@ -823,28 +857,43 @@ ca_stopok() { # <id>
 }
 
 # Pre-filing hold check for `$CA_ACT file` (called by spfile()): refuses cards whose pairId is Dismissed, Filed,
-# Landed or Verified.
-ca_held() { # <cards json>
-  local pids g
+# Landed or Verified, and for SSOT also refuses miscredited findings or duplicate cited pairs.
+ca_held() { # <cards json> [scan record path]
+  local pids g out='' sp=''
+  if [ "$CA_SUB" = ssot ] && [ -n "${REPO:-}" ]; then
+    [ ! -e "$TESTACTS/$CA_STORE" ] && [ ! -L "$TESTACTS/$CA_STORE" ] || sp=$TESTACTS/$CA_STORE
+    out=$(jq -c --arg scan "${2:-}" --arg store "$sp" \
+      '{cards: map({n, pairId}), scan: (if $scan == "" then null else $scan end), store: (if $store == "" then null else $store end)}' <<<"$1" \
+      | python3 -c 'import json,sys; sys.path.insert(0,sys.argv[2]); from ssotaudit_gate import check_card_holds; d=json.load(sys.stdin); print(check_card_holds(d["store"],sys.argv[1],d["cards"],{},d["scan"]))' \
+      "$REPO" "$CODE/tools" 2>/dev/null) || return 1
+    printf '%s\n' "$out"
+    return 0
+  fi
   pids=$(jq -c '[.[] | (.pairId | tostring)] | unique' <<<"$1" 2>/dev/null) || return 1
   g=$(ca_gone "$pids" file) && [ -n "$g" ] || return 1
-  jq -r --argjson g "$g" '[.[] | (.pairId | tostring) as $p | $g[$p] as $s | select($s != null)
+  out=$(jq -r --argjson g "$g" '[.[] | (.pairId | tostring) as $p | $g[$p] as $s | select($s != null)
     | if $s == "Dismissed" then "card \(.n) is for finding \($p), which the owner dismissed"
-      else "card \(.n) is for finding \($p), which is already \($s)" end] | join("; ")' <<<"$1"
+      else "card \(.n) is for finding \($p), which is already \($s)" end] | join("; ")' <<<"$1") || return 1
+  printf '%s\n' "$out"
 }
 
 # Per-card or per-batch lock + hold check during `$CA_ACT file` (delegates to pscardok() in lib/patternscan.sh).
-ca_cardok() { pscardok "$1" "$2" "$CA_STORE" "$CA_LOCK" ca_held "${3:-}" "${4:-}"; }
+ca_cardok() { pscardok "$1" "$2" "$CA_STORE" "$CA_LOCK" ca_held "${3:-}" "${4:-}" "${5:-}"; }
 
 # Mark finding <pairId> as Filed in $TESTACTS/$CA_STORE (delegates to psstoreupdate() in lib/patternscan.sh).
 ca_mark() { # <scan id> <pairId> filed <ref>
-  local p=null
+  local p=null mis='[]'
   mkdir -p "$TESTACTS/$CA_SUB" 2>/dev/null || return 1
   p=$(jq -c --arg p "$2" '(.area | if type == "string" then . else null end) as $a | (.commit | strings // null) as $s | (.id | strings // null) as $id
     | (.cards | arrays // [] | map({key: .pairId, value: {title, body}}) | from_entries) as $cs
     | first(.findings | arrays | .[] | objects | select(.pairId == $p) | . + {area: $a, scanId: $id, scanSha: $s, card: ($cs[$p] // null)}) // null' "$TESTACTS/$1.json" 2>/dev/null) && [ -n "$p" ] || p=null
-  psstoreupdate "$CA_STORE" "$CA_LOCK" "$CA_EMPTY" "$CA_STOREOK" "$PSMARK"'
-    any(.findings[]; .pairId == $p) as $had
+  if [ "$CA_SUB" = ssot ] && [ -n "${REPO:-}" ] && [ "$p" != null ] && [ -e "$TESTACTS/$CA_STORE" ]; then
+    mis=$(python3 -c 'import json,sys; sys.path.insert(0,sys.argv[3]); from ssotaudit_gate import miscredited_match_keys; print(json.dumps(miscredited_match_keys(sys.argv[1],sys.argv[2],[json.load(sys.stdin)])))' \
+      "$TESTACTS/$CA_STORE" "$REPO" "$CODE/tools" <<<"$p" 2>/dev/null) || return 1
+  fi
+  psstoreupdate "$CA_STORE" "$CA_LOCK" "$CA_EMPTY" "$CA_STOREOK" "$PSMARK$CA_DISPLACE_MIS_JQ"'
+    ca_displace_mis($mis)
+    | any(.findings[]; .pairId == $p) as $had
     | if $had then . elif $rec == null then null
       else .findings += [$rec + {status: "Open", writtenAt: $t, dismissReason: null, dismissedAt: null, restoredAt: null,
         filedIssue: null, filedIssues: [], landedSha: null, landedAt: null, verifiedSha: null, verifiedAt: null, verifyReason: null}] end
@@ -854,7 +903,7 @@ ca_mark() { # <scan id> <pairId> filed <ref>
         | .filedIssues = psaddissue($r)
         | .filedAt = $t
         | .filedIssue = $r end)' \
-    --arg p "$2" --arg v "$4" --argjson rec "$p" --arg t "$(clock)"
+    --arg p "$2" --arg v "$4" --argjson rec "$p" --argjson mis "$mis" --arg t "$(clock)"
 }
 
 # Prints why the audit's tool refuses the text of the card for its finding (exit 2); called by spfilecheck() for an edited card.
@@ -870,54 +919,11 @@ ca_cardcheck() { # <card json> <record json>
 # shellcheck disable=SC2034 # spact: read by spfile() in lib/suiteplan.sh
 ca_file() { local spact=$CA_ACT; spfile "$@"; }
 
-# `conveyor.sh $CA_ACT dismiss <pairId> --why <reason>`: transitions Open/Still present/Could not verify -> Dismissed.
-ca_dismiss() { # dismiss <pairId> --why <reason>
-  local f=$TESTACTS/$CA_STORE lock cur new status
-  [ $# = 4 ] && [ "$1" = dismiss ] && [ "$3" = --why ] && [[ $2 =~ $CA_PAIRRX && $4 =~ [^[:space:]] && $4 != *[$'\n\r']* ]] \
-    || { echo "usage: conveyor.sh $CA_ACT dismiss <pair id> --why <reason>" >&2; return 2; }
-  [ -e "$f" ] || { echo "conveyor: there is no $CA_LABEL finding $2; nothing dismissed" >&2; return 2; }
-  { exec {lock}>>"$TESTACTS/$CA_LOCK"; } 2>/dev/null && flock "$lock" || { echo "conveyor: $f could not be locked; nothing dismissed" >&2; return 1; }
-  cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) || { exec {lock}>&-; echo "conveyor: $f does not read; nothing dismissed" >&2; return 1; }
-  status=$(jq -r --arg p "$2" 'first(.findings[] | select(.pairId == $p) | .status) // empty' <<<"$cur")
-  if [ -z "$status" ]; then
-    exec {lock}>&-; echo "conveyor: there is no $CA_LABEL finding $2; nothing dismissed" >&2; return 2
-  elif [[ $status == Filed || $status == Landed || $status == Verified ]]; then
-    exec {lock}>&-; echo "conveyor: $CA_LABEL finding $2 is $status and cannot be dismissed" >&2; return 2
-  fi
-  new=$(jq -c --arg p "$2" --arg r "$4" --arg t "$(clock)" \
-    '.findings |= map(if .pairId != $p then . else .status = "Dismissed" | .dismissReason = $r | .dismissedAt = $t end)' <<<"$cur") \
-    && taput "$f" "$new" || { exec {lock}>&-; echo "conveyor: $f could not be written; nothing dismissed" >&2; return 1; }
-  exec {lock}>&-
-  echo "Finding $2: dismissed"
-}
-
-# `conveyor.sh $CA_ACT restore <pairId>`: transitions Dismissed -> Open.
-ca_restore() { # restore <pairId>
-  local f=$TESTACTS/$CA_STORE lock cur new status
-  [ $# = 2 ] && [ "$1" = restore ] && [[ $2 =~ $CA_PAIRRX ]] \
-    || { echo "usage: conveyor.sh $CA_ACT restore <pair id>" >&2; return 2; }
-  [ -e "$f" ] || { echo "conveyor: there is no $CA_LABEL finding $2; nothing restored" >&2; return 2; }
-  { exec {lock}>>"$TESTACTS/$CA_LOCK"; } 2>/dev/null && flock "$lock" || { echo "conveyor: $f could not be locked; nothing restored" >&2; return 1; }
-  cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) || { exec {lock}>&-; echo "conveyor: $f does not read; nothing restored" >&2; return 1; }
-  status=$(jq -r --arg p "$2" 'first(.findings[] | select(.pairId == $p) | .status) // empty' <<<"$cur")
-  if [ -z "$status" ]; then
-    exec {lock}>&-; echo "conveyor: there is no $CA_LABEL finding $2; nothing restored" >&2; return 2
-  elif [ "$status" != Dismissed ]; then
-    exec {lock}>&-; echo "conveyor: $CA_LABEL finding $2 is $status, not Dismissed; nothing restored" >&2; return 2
-  fi
-  new=$(jq -c --arg p "$2" --arg t "$(clock)" \
-    '.findings |= map(if .pairId != $p then . else .status = "Open" | .dismissReason = null | .dismissedAt = null | .restoredAt = $t end)' <<<"$cur") \
-    && taput "$f" "$new" || { exec {lock}>&-; echo "conveyor: $f could not be written; nothing restored" >&2; return 1; }
-  exec {lock}>&-
-  echo "Finding $2: restored"
-}
-
-# Advance Filed findings whose card/issue landed on $BRANCH to Landed (delegates to psland() in lib/patternscan.sh).
-ca_land() { psland "$CA_STORE" "$CA_LOCK" "$CA_STOREOK" findings Filed Landed '.landedAt = ($x.time // null)'; }
-
-# Verify one landed finding at <head> and update $TESTACTS/$CA_STORE under lock.
-ca_verifyone() { # <finding json> <head sha>
-  local f=$TESTACTS/$CA_STORE pid lsha area cpath kpath csym ksym res st why lock cur new args=() sides=${CA_SIDES:-}
+# Lifecycle helpers (ca_dismiss, ca_restore, ca_land, ca_verify) live in lib/codeaudit-progress.sh.
+# ca_verifyone() stays here beside the CA_TOOL # closure: load declarations above.
+ca_verifyone() { # <finding json> <head sha> [store array: findings|legacyFindings]
+  local f=$TESTACTS/$CA_STORE pid lsha area cpath kpath csym ksym res st why lock cur new args=() sides=${CA_SIDES:-} arr=${3:-findings}
+  [[ $arr == findings || $arr == legacyFindings ]] || return 1
   jqget "$1" pairId pid landedSha lsha area area || return 1
   [ -n "$sides" ] && jq -e 'type == "array" and length >= 1 and all(.[]; type == "string" and . != "")' <<<"$sides" > /dev/null 2>&1 || return 1
   cpath=$(jq -r --argjson s "$sides" '(if ($s[0] // "") != "" then .[$s[0]].path else null end) // ""' <<<"$1") || return 1
@@ -941,39 +947,12 @@ ca_verifyone() { # <finding json> <head sha>
   fi
   { exec {lock}>>"$TESTACTS/$CA_LOCK"; } 2>/dev/null && flock "$lock" || return 1
   cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) \
-    && new=$(jq -c --arg p "$pid" --arg s "$st" --arg h "$2" --arg t "$(clock)" --arg w "$why" \
-      '.findings |= map(if .pairId == $p and (.status | IN("Landed", "Verified", "Still present", "Could not verify"))
+    && new=$(jq -c --arg arr "$arr" --argjson it "$1" --arg p "$pid" --arg s "$st" --arg h "$2" --arg t "$(clock)" --arg w "$why" \
+      '.[$arr] |= map(if .pairId == $p
+        and ($arr != "legacyFindings" or (.key == $it.key and .canonical == $it.canonical and .copy == $it.copy))
+        and (.status | IN("Landed", "Verified", "Still present", "Could not verify"))
         then .status = $s | .verifiedSha = (if $h == "" then null else $h end) | .verifiedAt = $t | .verifyReason = $w else . end)' <<<"$cur") \
     && taput "$f" "$new" || { exec {lock}>&-; return 1; }
   exec {lock}>&-
   echo "$pid: $st ($why)"
-}
-
-# `conveyor.sh $CA_ACT verify [<pairId>]`: explicit post-landing verification (Landed -> Verified | Still present | Could not verify).
-ca_verify() { # verify [<pairId>]
-  local f=$TESTACTS/$CA_STORE target='' cur head items=() item rc=0
-  if [ $# = 1 ] && [ "$1" = verify ]; then :
-  elif [ $# = 2 ] && [ "$1" = verify ] && [[ $2 =~ $CA_PAIRRX ]]; then target=$2
-  else echo "usage: conveyor.sh $CA_ACT verify [<pair id>]" >&2; return 2; fi
-  [ -e "$f" ] || { [ -z "$target" ] && { echo "No landed $CA_LABEL findings to verify."; return 0; }; echo "conveyor: there is no $CA_LABEL finding $target; nothing verified" >&2; return 2; }
-  cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) || { echo "conveyor: $f does not read; nothing verified" >&2; return 1; }
-  # ca_land writes the store, so refuse an unknown pair ID first. The store never drops a finding.
-  [ -z "$target" ] || jq -e --arg p "$target" 'any(.findings[]; .pairId == $p)' <<<"$cur" > /dev/null \
-    || { echo "conveyor: there is no $CA_LABEL finding $target; nothing verified" >&2; return 2; }
-  ca_land
-  cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) || { echo "conveyor: $f does not read; nothing verified" >&2; return 1; }
-  if [ -n "$target" ]; then
-    item=$(jq -c --arg p "$target" 'first(.findings[] | select(.pairId == $p))' <<<"$cur")
-    jq -e '.status | IN("Landed", "Verified", "Still present", "Could not verify")' <<<"$item" > /dev/null \
-      || { echo "conveyor: $CA_LABEL finding $target is $(jq -r .status <<<"$item"), not Landed; nothing verified" >&2; return 2; }
-    items=("$item")
-  else
-    mapfile -t items < <(jq -c '.findings[] | select(.status | IN("Landed", "Still present", "Could not verify"))' <<<"$cur")
-    [ ${#items[@]} -gt 0 ] || { echo "No landed $CA_LABEL findings to verify."; return 0; }
-  fi
-  head=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || head=''
-  for item in "${items[@]}"; do
-    ca_verifyone "$item" "$head" || rc=1
-  done
-  return "$rc"
 }

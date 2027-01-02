@@ -75,14 +75,15 @@ def read(main, query):
     with nofollow.directory(state, "testactions/" + folder) as directory, \
             os.fdopen(nofollow.open_regular(directory, "findings.json"), encoding="utf-8") as stream:
         store = json.load(stream)
-    if not isinstance(store, dict) or not isinstance(store.get("findings"), list):
+    if not isinstance(store, dict) or not isinstance(store.get("findings"), list) \
+            or ("legacyFindings" in store and not isinstance(store["legacyFindings"], list)):
         raise TypeError("Invalid findings store")
     records = [r for r in heals.actrecords(acts).valid if r.get("action") == action]
-    groups = heals.audit_groups(store, records, folder, time.time())
+    groups = heals.audit_groups(store, records, folder, time.time(), project=query["repo"])
     items = groups[query["status"]]
     if "id" in query:
-        hits = [x for x in items if x["pairId"] == query["id"]]
-        if len(hits) != 1 or digest(query["repo"], folder, hits[0]) != query["version"]:
+        hits = [x for x in items if x["pairId"] == query["id"] and digest(query["repo"], folder, x) == query["version"]]
+        if len(hits) != 1:
             return {"error": "Finding changed or unavailable. Reload the results."}
         return {"finding": hits[0]}
     rows = [x for x in items if matches(x, query)]

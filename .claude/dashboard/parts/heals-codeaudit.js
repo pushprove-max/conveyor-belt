@@ -148,7 +148,8 @@
     const bodyCard = str(fCard?.body) ? fCard : hit;
     const origBody = str(bodyCard?.body);
     const bodyCut = bodyCard?.bodyCut === true;
-    return { scanId, cardN, origTitle, origBody, bodyCut, canFile: Boolean(scanId && cardN !== null && cardN <= 999) };
+    const needsRereview = f.needsRereview === true;
+    return { scanId, cardN, origTitle, origBody, bodyCut, needsRereview, canFile: Boolean(!needsRereview && scanId && cardN !== null && cardN <= 999) };
   }
 
   function buildFileArgs(inst, scanId, entries, opts = {}) {
@@ -577,7 +578,7 @@
     clear.type = 'button'; clear.dataset.act = `${inst.cfg.prefix}-clear`; clear.disabled = inst.ui.busy;
     clear.addEventListener('click', () => { acts.clearIdleBatch(repo); inst.ui.checked.clear(); redrawNow(inst); });
     bar.append(h('strong', 'sh-bar-n', `${sel.length} selected`));
-    if (unfileable.length) bar.append(h('span', 'sh-hint', `${unfileable.length} skipped: no audit run or card number`));
+    if (unfileable.length) bar.append(h('span', 'sh-hint', `${unfileable.length} skipped: ${unfileable.some(f => f.needsRereview) ? 'needs re-review, no audit run, or card number' : 'no audit run or card number'}`));
     bar.append(btn, clear);
     return bar;
   }
@@ -666,6 +667,7 @@
       if (f.fix) top.append(S.ctx.chip(f.lintGuard ? `${f.fix} + LINT-GUARD` : f.fix, 'info'));
     }
     if (f.forceHeld) top.append(S.ctx.chip('Files held', 'warn'));
+    if (f.needsRereview) top.append(S.ctx.chip('Needs re-review', 'warn'));
     const cBadge = inst.corrBadge?.(inst, f), corr = inst.corrOf?.(f);
     if (cBadge) top.append(cBadge);
     if (corr?.verdict === 'confirmed' || corr?.verdict === 'disputed') det.classList.add(`sh-corr-${corr.verdict}`);
@@ -680,6 +682,7 @@
       det.append(top, title);
     }
     const cStrip = inst.corrStrip?.(inst, f, x);
+    if (f.rereviewReason) det.append(said(h('p', 'why-block'), f.rereviewReason, x));
     if (cStrip && !inst.cfg.stripLast) det.append(cStrip);
     const customCallouts = inst.cfg.calloutsEl?.(inst, f, x);
     if (customCallouts) det.append(customCallouts);

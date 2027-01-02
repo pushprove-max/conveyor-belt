@@ -18,6 +18,13 @@ def _distinct_pair_ids(candidates):
     })
 
 
+def _slice_candidate(item, sub):
+    part = dict(item, pairIds=sub)
+    if isinstance(item.get('pairs'), dict):
+        part['pairs'] = {pid: item['pairs'][pid] for pid in sub if pid in item['pairs']}
+    return part
+
+
 def partition_batches(doc, actionable, total, handled_groups, max_groups, max_bytes, max_batches, batches_dir):
     """Cover every actionable group, flushing a window of max_batches files at a time."""
     base = {**doc, 'candidateGroupsTotal': total, 'handledGroups': handled_groups,
@@ -66,7 +73,7 @@ def partition_batches(doc, actionable, total, handled_groups, max_groups, max_by
                 pairs = item['pairIds']
                 mid = len(pairs) // 2
                 if mid:
-                    parts.extend([dict(item, pairIds=pairs[mid:]), dict(item, pairIds=pairs[:mid])])
+                    parts.extend([_slice_candidate(item, pairs[mid:]), _slice_candidate(item, pairs[:mid])])
                 else:
                     unresolved.extend(pairs)
                 continue

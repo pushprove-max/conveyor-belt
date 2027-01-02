@@ -139,7 +139,7 @@ ca_filebatch() { # <id> <record file> <rec json> <plan json> <control json>
     title=$(jq -r .title <<<"$ch_json") body=$(jq -r .body <<<"$ch_json")
     nums=$(jq -r '.cardNums | map(tostring) | join(",")' <<<"$ch_json")
     cards_json=$(jq -c .cards <<<"$ch_json")
-    ca_cardok "$cards_json" "$what $id" "batch $bi" batches || { r=1; break; }
+    ca_cardok "$cards_json" "$what $id" "batch $bi" batches "$f" || { r=1; break; }
     spfileopts "$c" "$clvl" "$area"
     spfileone "$title" "$body" "$area" "batch $bi (cards $nums) of the $what $id" batches "Batch $bi (cards $nums)" || { r=1; break; }
     rec=$(jq -c --argjson ns "$(jq -c '.cardNums | map(tostring)' <<<"$ch_json")" --arg v "$ref" \

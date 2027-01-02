@@ -103,14 +103,26 @@ ca_resume() {
     if ! jq -e '(.digest | type == "string") and (.scanId | test("^[0-9a-f]{12}$"))
       and (.result | [.findings,.cards,.skipped] | all(type == "array"))
       and (.result | ([.findings[].pairId] | sort) == ([.cards[].pairId] | sort)
+        and ([.findings[].pairId] | unique | length) == (.findings | length)
+        and (([.findings[].pairId] - [.skipped[] | select(.pairId and .fingerprint) | .pairId]) | length) == (.findings | length)
         and all(.findings[]; .pairId | type=="string")
         and all(.skipped[]; .pairId == null or (.fingerprint | test("^[0-9a-f]{64}$"))))' <<<"$prior_result" >/dev/null; then
       return 1
     fi
-    if jq -e --arg d "$ca_digest" '.digest == $d' <<<"$prior_result" >/dev/null; then
-      ca_checkpoint=$(jq -ce --argjson ids "$retry_ids" '
-        .result | if $ids==null then .unjudged=[] else select(($ids - [.unjudged[].pairId]) == []) end' <<<"$prior_result") || return 1
-      r=$(jq -c --arg from "$(jq -r .scanId <<<"$prior_result")" '.resumedFrom = $from' <<<"$r") || return 1
+    if [ "$CA_SUB" != ssot ] || jq -e '.pairBinding == 1' <<<"$prior_result" >/dev/null; then
+      if jq -e --arg d "$ca_digest" '.digest == $d' <<<"$prior_result" >/dev/null; then
+        ca_checkpoint=$(jq -ce --argjson ids "$retry_ids" '
+          .result | if $ids==null then .unjudged=[]
+          else select(($ids - [.unjudged[].pairId]) == []
+            and (($ids - ([.findings[].pairId] + [.skipped[] | select(.pairId and .fingerprint) | .pairId])) == $ids)) end' <<<"$prior_result") || return 1
+        r=$(jq -c --arg from "$(jq -r .scanId <<<"$prior_result")" '.resumedFrom = $from' <<<"$r") || return 1
+      elif [ "$retry_ids" != null ]; then
+        ca_resume_why="Checkpoint inputs changed and cannot be resumed. Start a new $CA_LABEL audit."
+        return 1
+      fi
+    elif [ "$retry_ids" != null ]; then
+      ca_resume_why="Checkpoint predates pair-endpoint binding and cannot be resumed. Start a new $CA_LABEL audit."
+      return 1
     fi
   fi
   jq -e 'if has("retry") then .continueId != null and .continueId == .resumedFrom
@@ -147,11 +159,37 @@ ca_publish() {
   taput "$f.json" "$(jq -c --argjson p "$me" '.pid=$p' <<<"$r")"
 }
 
+CA_DISPLACE_MIS_JQ='def ca_is_mis($m):
+  . as $row | any($m[]; .pairId == $row.pairId and .key == $row.key
+    and .cnPath == $row.canonical.path and .cnSym == $row.canonical.symbol
+    and .cpPath == $row.copy.path and .cpSym == $row.copy.symbol);
+def ca_has_history:
+  .status != "Open"
+  or .filedIssue != null
+  or ((.filedIssues // []) | length) > 0
+  or .landedSha != null
+  or .landedAt != null
+  or .verifiedSha != null
+  or .verifiedAt != null
+  or .verifyReason != null
+  or .dismissReason != null
+  or .dismissedAt != null
+  or .restoredAt != null;
+def ca_displace_mis($m):
+  if ($m | length) == 0 then .
+  else
+    ([.findings[] | select(ca_is_mis($m) and ca_has_history)]) as $moved
+    | .findings |= map(select(ca_is_mis($m) | not))
+    | if ($moved | length) > 0 then
+        .legacyFindings = ((.legacyFindings // []) + $moved | unique)
+      else . end
+  end;'
+
 # Persist verified findings into $TESTACTS/$CA_STORE under $TESTACTS/$CA_LOCK. Holds watermarkSha on
 # truncated runs and --area runs. Refresh Open findings and reopen Verified ones without the old landing references.
 # Sets caller's ssotwh to true when watermarkSha was held, false when advanced. Returns 3 if stopped before write.
 ca_store() { # <the record> <proposals json> <coverage json> [advance watermark: 1 or 0]
-  local id sha area trunc old adv='' now lock f=$TESTACTS/$CA_STORE cur new rc=1 verified prior reopen=''
+  local id sha area trunc old adv='' now lock f=$TESTACTS/$CA_STORE cur new rc=1 verified prior reopen='' mis='[]'
   ssotwh=true
   id=$(jq -r '.id | strings' <<<"$1") && sha=$(jq -r '.commit | strings' <<<"$1") || return 1
   area=$(jq -r '.area | strings' <<<"$1" 2>/dev/null) || area=''
@@ -162,6 +200,11 @@ ca_store() { # <the record> <proposals json> <coverage json> [advance watermark:
   if [ ! -e "$f" ]; then cur=$CA_EMPTY
   else cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) || cur=''; fi
   if [ -n "$cur" ]; then
+    if [ "${CA_SUB:-}" = ssot ] && [ -n "${REPO:-}" ] && [ "$(jq -r '(.findings | length) > 0' <<<"$cur")" = true ]; then
+      mis=$(jq -cn --slurpfile s <(printf '%s' "$cur") --slurpfile p <(printf '%s' "$2") '{store:$s[0],findings:($p[0].findings // [])}' \
+        | python3 -c 'import json,sys; sys.path.insert(0,sys.argv[2]); from ssotaudit_gate import miscredited_match_keys; d=json.load(sys.stdin); print(json.dumps(miscredited_match_keys(d["store"],sys.argv[1],d["findings"])))' \
+          "$REPO" "$CODE/tools" 2>/dev/null) || { exec {lock}>&-; return 1; }
+    fi
     old=$(jq -r '.watermarkSha | strings' <<<"$cur")
     if [ "${4:-1}" = 1 ] && [ -z "$area" ] && [ "$trunc" != true ] && [ "$(jq -r '(.unjudged // []) | length' <<<"$2" 2>/dev/null || echo 1)" = 0 ] && [[ $sha =~ ^[0-9a-f]{40,64}$ ]] && git -C "$MAIN" cat-file -e "$sha^{commit}" 2>/dev/null; then
       if [ -z "$old" ] || ! git -C "$MAIN" cat-file -e "$old^{commit}" 2>/dev/null || git -C "$MAIN" merge-base --is-ancestor "$old" "$sha" 2>/dev/null; then
@@ -169,8 +212,9 @@ ca_store() { # <the record> <proposals json> <coverage json> [advance watermark:
       fi
     fi
     # A judge pinned before verification can finish after it. Only descendants can show a recurrence.
-    verified=$(jq -r --slurpfile p <(printf '%s' "$2") '
-      INDEX($p[0].findings[]; .pairId) as $hits
+    verified=$(jq -r --slurpfile p <(printf '%s' "$2") --argjson mis "$mis" "$CA_DISPLACE_MIS_JQ"'
+      ca_displace_mis($mis)
+      | INDEX($p[0].findings[]; .pairId) as $hits
       | [.findings[] | select(.status == "Verified" and $hits[.pairId]) | .verifiedSha] | unique[]
       | if test("^[0-9a-f]{40,64}$") then . else error("invalid verifiedSha") end' <<<"$cur") || { exec {lock}>&-; return 1; }
     while IFS= read -r prior; do
@@ -183,13 +227,15 @@ ca_store() { # <the record> <proposals json> <coverage json> [advance watermark:
       fi
     done <<<"$verified"
     if new=$(jq -c --arg reopen "$reopen" --slurpfile p <(printf '%s' "$2") --arg id "$id" --arg sha "$sha" --arg t "$now" --arg w "$adv" --arg a "$area" --argjson cov "${3:-null}" \
-      --arg scope "${ca_scope:-}" --arg digest "${ca_digest:-}" --arg final "${4:-1}" \
-      --slurpfile progress <(printf '%s' "${ca_checkpoint:-null}") '
+      --arg scope "${ca_scope:-}" --arg digest "${ca_digest:-}" --arg final "${4:-1}" --arg sub "${CA_SUB:-}" --argjson mis "$mis" \
+      --slurpfile progress <(printf '%s' "${ca_checkpoint:-null}") "$CA_DISPLACE_MIS_JQ"'
       $p[0] as $prop
+      | ca_displace_mis($mis)
       | if $scope == "" or $digest == "" then .
         elif $final == "1" then del(.continuations[$scope])
-        else .continuations[$scope] = {digest:$digest, scanId:$id, result:$progress[0],
-          selectorLimited:($cov.truncationReason=="quota" and $cov.remainingPairs==0)} end
+        else .continuations[$scope] = ({digest:$digest, scanId:$id, result:$progress[0],
+          selectorLimited:($cov.truncationReason=="quota" and $cov.remainingPairs==0)}
+          + (if $sub == "ssot" then {pairBinding: 1} else {} end)) end
       | .lastScanId = $id | .lastScanAt = $t | .lastCoverage = $cov | .unjudged = ($prop.unjudged // [])
       | (if $w != "" then .watermarkSha = $w else . end)
       | reduce ($prop.skipped[] | select(.pairId and .fingerprint)) as $s (.;
@@ -212,5 +258,117 @@ ca_store() { # <the record> <proposals json> <coverage json> [advance watermark:
     fi
   fi
   exec {lock}>&-
+  return "$rc"
+}
+
+# `conveyor.sh $CA_ACT dismiss <pairId> --why <reason>`: transitions Open/Still present/Could not verify -> Dismissed.
+ca_dismiss() { # dismiss <pairId> --why <reason>
+  local f=$TESTACTS/$CA_STORE lock cur new status
+  [ $# = 4 ] && [ "$1" = dismiss ] && [ "$3" = --why ] && [[ $2 =~ $CA_PAIRRX && $4 =~ [^[:space:]] && $4 != *[$'\n\r']* ]] \
+    || { echo "usage: conveyor.sh $CA_ACT dismiss <pair id> --why <reason>" >&2; return 2; }
+  [ -e "$f" ] || { echo "conveyor: there is no $CA_LABEL finding $2; nothing dismissed" >&2; return 2; }
+  { exec {lock}>>"$TESTACTS/$CA_LOCK"; } 2>/dev/null && flock "$lock" || { echo "conveyor: $f could not be locked; nothing dismissed" >&2; return 1; }
+  cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) || { exec {lock}>&-; echo "conveyor: $f does not read; nothing dismissed" >&2; return 1; }
+  status=$(jq -r --arg p "$2" 'first(.findings[] | select(.pairId == $p) | .status) // empty' <<<"$cur")
+  if [ -z "$status" ]; then
+    exec {lock}>&-; echo "conveyor: there is no $CA_LABEL finding $2; nothing dismissed" >&2; return 2
+  elif [[ $status == Filed || $status == Landed || $status == Verified ]]; then
+    exec {lock}>&-; echo "conveyor: $CA_LABEL finding $2 is $status and cannot be dismissed" >&2; return 2
+  fi
+  new=$(jq -c --arg p "$2" --arg r "$4" --arg t "$(clock)" \
+    '.findings |= map(if .pairId != $p then . else .status = "Dismissed" | .dismissReason = $r | .dismissedAt = $t end)' <<<"$cur") \
+    && taput "$f" "$new" || { exec {lock}>&-; echo "conveyor: $f could not be written; nothing dismissed" >&2; return 1; }
+  exec {lock}>&-
+  echo "Finding $2: dismissed"
+}
+
+# `conveyor.sh $CA_ACT restore <pairId> [--legacy]`: transitions Dismissed -> Open.
+# For SSOT, --legacy targets a displaced row in legacyFindings; without it, a legacy dismissal is restored only when
+# no active row with that pairId is Dismissed.
+ca_restore() { # restore <pairId> [--legacy]
+  local f=$TESTACTS/$CA_STORE lock cur new status leg_status arr=findings legacy=0
+  if [ $# = 2 ] && [ "$1" = restore ] && [[ $2 =~ $CA_PAIRRX ]]; then :
+  elif [ $# = 3 ] && [ "$1" = restore ] && [[ $2 =~ $CA_PAIRRX ]] && [ "$3" = --legacy ] && [ "$CA_SUB" = ssot ]; then legacy=1 arr=legacyFindings
+  else echo "usage: conveyor.sh $CA_ACT restore <pair id>$([ "$CA_SUB" != ssot ] || echo ' [--legacy]')" >&2; return 2; fi
+  [ -e "$f" ] || { echo "conveyor: there is no $CA_LABEL finding $2; nothing restored" >&2; return 2; }
+  { exec {lock}>>"$TESTACTS/$CA_LOCK"; } 2>/dev/null && flock "$lock" || { echo "conveyor: $f could not be locked; nothing restored" >&2; return 1; }
+  cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) || { exec {lock}>&-; echo "conveyor: $f does not read; nothing restored" >&2; return 1; }
+  if [ "$legacy" = 1 ]; then
+    leg_status=$(jq -r --arg p "$2" 'first((.legacyFindings // [])[] | select(.pairId == $p and .status == "Dismissed") | .status)
+      // first((.legacyFindings // [])[] | select(.pairId == $p) | .status) // empty' <<<"$cur")
+    if [ -z "$leg_status" ]; then
+      exec {lock}>&-; echo "conveyor: there is no $CA_LABEL legacy finding $2; nothing restored" >&2; return 2
+    elif [ "$leg_status" != Dismissed ]; then
+      exec {lock}>&-; echo "conveyor: $CA_LABEL legacy finding $2 is $leg_status, not Dismissed; nothing restored" >&2; return 2
+    fi
+  else
+    status=$(jq -r --arg p "$2" 'first(.findings[] | select(.pairId == $p) | .status) // empty' <<<"$cur")
+    if [ "$status" != Dismissed ] && [ "$CA_SUB" = ssot ]; then
+      leg_status=$(jq -r --arg p "$2" 'first((.legacyFindings // [])[] | select(.pairId == $p and .status == "Dismissed") | .status) // empty' <<<"$cur")
+      [ "$leg_status" != Dismissed ] || arr=legacyFindings
+    fi
+    if [ "$arr" = findings ]; then
+      if [ -z "$status" ]; then
+        exec {lock}>&-; echo "conveyor: there is no $CA_LABEL finding $2; nothing restored" >&2; return 2
+      elif [ "$status" != Dismissed ]; then
+        exec {lock}>&-; echo "conveyor: $CA_LABEL finding $2 is $status, not Dismissed; nothing restored" >&2; return 2
+      fi
+    fi
+  fi
+  new=$(jq -c --arg arr "$arr" --arg p "$2" --arg t "$(clock)" \
+    '.[$arr] |= map(if .pairId != $p or .status != "Dismissed" then . else .status = "Open" | .dismissReason = null | .dismissedAt = null | .restoredAt = $t end)' <<<"$cur") \
+    && taput "$f" "$new" || { exec {lock}>&-; echo "conveyor: $f could not be written; nothing restored" >&2; return 1; }
+  exec {lock}>&-
+  echo "Finding $2: restored"
+}
+
+# Advance Filed findings whose card/issue landed on $BRANCH to Landed (delegates to psland() in lib/patternscan.sh).
+# For SSOT, displaced rows in legacyFindings follow the same landing sync so their history never stays stuck at Filed.
+ca_land() {
+  psland "$CA_STORE" "$CA_LOCK" "$CA_STOREOK" findings Filed Landed '.landedAt = ($x.time // null)'
+  if [ "$CA_SUB" = ssot ] && [ -e "$TESTACTS/$CA_STORE" ] && jq -e '(.legacyFindings | arrays | length) > 0' "$TESTACTS/$CA_STORE" >/dev/null 2>&1; then
+    psland "$CA_STORE" "$CA_LOCK" "$CA_STOREOK" legacyFindings Filed Landed '.landedAt = ($x.time // null)'
+  fi
+}
+
+# ca_verifyone() stays in lib/codeaudit.sh beside the CA_TOOL # closure: load declarations.
+
+# `conveyor.sh $CA_ACT verify [<pairId>]`: explicit post-landing verification (Landed -> Verified | Still present | Could not verify).
+ca_verify() { # verify [<pairId>]
+  local f=$TESTACTS/$CA_STORE target='' cur head entries=() entry arr item rc=0
+  if [ $# = 1 ] && [ "$1" = verify ]; then :
+  elif [ $# = 2 ] && [ "$1" = verify ] && [[ $2 =~ $CA_PAIRRX ]]; then target=$2
+  else echo "usage: conveyor.sh $CA_ACT verify [<pair id>]" >&2; return 2; fi
+  [ -e "$f" ] || { [ -z "$target" ] && { echo "No landed $CA_LABEL findings to verify."; return 0; }; echo "conveyor: there is no $CA_LABEL finding $target; nothing verified" >&2; return 2; }
+  cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) || { echo "conveyor: $f does not read; nothing verified" >&2; return 1; }
+  # ca_land writes the store, so refuse an unknown pair ID first. The store never drops a finding.
+  [ -z "$target" ] || jq -e --arg p "$target" 'any((.findings[], (.legacyFindings // [])[]); .pairId == $p)' <<<"$cur" > /dev/null \
+    || { echo "conveyor: there is no $CA_LABEL finding $target; nothing verified" >&2; return 2; }
+  ca_land
+  cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) || { echo "conveyor: $f does not read; nothing verified" >&2; return 1; }
+  if [ -n "$target" ]; then
+    mapfile -t entries < <(jq -c --arg p "$target" '
+      def is_ver: .status | IN("Landed", "Verified", "Still present", "Could not verify");
+      ([.findings[] | select(.pairId == $p and is_ver) | {arr: "findings", item: .}]) as $f
+      | ([(.legacyFindings // [])[] | select(.pairId == $p and is_ver) | {arr: "legacyFindings", item: .}]) as $l
+      | if ($f | length) > 0 then $f[0] elif ($l | length) > 0 then $l[] else empty end' <<<"$cur")
+    if [ ${#entries[@]} -eq 0 ]; then
+      item=$(jq -c --arg p "$target" 'first((.findings[], (.legacyFindings // [])[]) | select(.pairId == $p))' <<<"$cur")
+      echo "conveyor: $CA_LABEL finding $target is $(jq -r .status <<<"$item"), not Landed; nothing verified" >&2
+      return 2
+    fi
+  else
+    mapfile -t entries < <(jq -c '
+      def is_open_ver: .status | IN("Landed", "Still present", "Could not verify");
+      (.findings[] | select(is_open_ver) | {arr: "findings", item: .}),
+      ((.legacyFindings // [])[] | select(is_open_ver) | {arr: "legacyFindings", item: .})' <<<"$cur")
+    [ ${#entries[@]} -gt 0 ] || { echo "No landed $CA_LABEL findings to verify."; return 0; }
+  fi
+  head=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || head=''
+  for entry in "${entries[@]}"; do
+    arr=$(jq -r .arr <<<"$entry")
+    item=$(jq -c .item <<<"$entry")
+    ca_verifyone "$item" "$head" "$arr" || rc=1
+  done
   return "$rc"
 }

@@ -902,9 +902,17 @@ Tests:
   For local OpenCode models with no reasoning variants, pass `default` as the effort; Conveyor omits `#default`.
   A `Verified` pair returns to `Open` if an audit finds it again on a descendant
   of the commit that passed verification.
+  Each candidate carries a `pairs` map with both exact endpoints (path, symbol and line range) for every `pairId`.
+  The judge returns one verdict (`FINDING` and `CARD`, or `SKIP`) per requested `pairId`, and `CANONICAL` and `COPY`
+  must match that pair's two mapped endpoints in either order.
   Accepted findings pass pinned-commit quote, non-overlap, production-file, `## Done
   when` and privacy checks, merge with sequential card numbers across waves, and stay under
   `testactions/ssot/findings.json`. Token literals in verified quotes are stored masked.
+  Missing, conflicting or mismatched decisions stay in `unjudged` with the reason, list both endpoints for retry, and
+  hold the watermark. Stored findings whose cited pair does not match their `pairId` (or repeats a held cited pair)
+  keep their history, show `Needs re-review`, and cannot be filed. Displaced legacy findings still advance when their
+  card lands, verify with `ssot-audit verify`, and restore with `ssot-audit restore <pairId> --legacy` or the Board's
+  Restore button. Checkpoints from before pair binding cannot be resumed; start a new audit.
   Truncated, stopped, failed, partial or refused runs hold the watermark and record `unjudged` candidates.
   A run with missing decisions ends `failed`. Unreviewed findings never go into card build prompts.
   `testaction ssot-audit stop <id>` stops an SSOT audit, and no other action. `testaction stop <id>` does not stop one.

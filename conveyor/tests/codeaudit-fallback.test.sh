@@ -445,12 +445,9 @@ bad_pid = 'duplicate-helper:fedcba9876543210'
 with tempfile.TemporaryDirectory() as td:
     dp, tp = os.path.join(td, 'd.json'), os.path.join(td, 't.txt')
     open(dp, 'w').write(json.dumps({'sha': sha, 'candidates': [{
-        'id': pid, 'kind': 'duplicate-helper', 'key': 'TOKEN', 'pairIds': [pid],
-        'evidenceFingerprint': 'a' * 64,
-        'locations': [
-            {'path': 'src/a.py', 'line': 1, 'endLine': 2, 'symbol': 'TOKEN'},
-            {'path': 'src/b.py', 'line': 1, 'endLine': 2, 'symbol': 'TOKEN'},
-        ],
+        'id': pid, 'kind': 'duplicate-helper', 'key': 'TOKEN', 'pairIds': [pid], 'evidenceFingerprint': 'a' * 64,
+        'pairs': {pid: [{'path': 'src/a.py', 'line': 1, 'endLine': 2, 'symbol': 'TOKEN'}, {'path': 'src/b.py', 'line': 1, 'endLine': 2, 'symbol': 'TOKEN'}]},
+        'locations': [{'path': 'src/a.py', 'line': 1, 'endLine': 2, 'symbol': 'TOKEN'}, {'path': 'src/b.py', 'line': 1, 'endLine': 2, 'symbol': 'TOKEN'}],
     }]}))
     # Quote raw in CANONICAL and masked in COPY; add a rejected SKIP (unknown pairId) and a malformed FINDING.
     open(tp, 'w').write(

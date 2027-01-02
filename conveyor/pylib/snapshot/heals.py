@@ -433,7 +433,7 @@ def healssnap(f, cards=(), ended=None, snap=None, actions=None):
         if isinstance(ps.get("running"), dict):
             run = ps["running"]
             ps = {**ps, "running": {**run, "hasText": testmap.hastext(acts, run.get("id"))}}
-        parts = {subdir: auditpart(acts, records[action], subdir, f.clock(), prices=prices) for action, subdir in audits.items()}
+        parts = {subdir: auditpart(acts, records[action], subdir, f.clock(), prices=prices, project=getattr(f, "repo", None)) for action, subdir in audits.items()}
         candidates = [p["run"] for p in parts.values() if p["run"] and p["run"].get("canContinue")]
         if candidates:
             head = suite.audit_head(f)
@@ -795,16 +795,69 @@ def _repo_visibility(st):
     return "public"
 
 
-def audit_groups(store, recs, subdir, now):
+def _ssot_pair_id_fn():
+    import importlib
+    tools = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "tools")
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    return importlib.import_module("ssotaudit_gate").pair_id_for_finding
+
+
+def _ssot_rereview(item, expected, held_by_pair):
+    if expected is None:
+        return None
+    pid = item["pairId"]
+    cn, cp = item["canonical"].get("path", ""), item["copy"].get("path", "")
+    held = held_by_pair.get(expected)
+    if expected != pid:
+        note = ""
+        if held is not None and held[1] != pid:
+            st, owner = held
+            note = f" (already {st})" if owner == expected else f" (already {st} under `{owner}`)"
+        return {"needsRereview": True,
+                "rereviewReason": f"Cited pair ({cn} and {cp}) matches `{expected}`{note}, not `{pid}`; re-review required."}
+    if item.get("status") == "Open" and held is not None and held[1] != pid:
+        st, owner = held
+        return {"needsRereview": True,
+                "rereviewReason": f"Cited pair ({cn} and {cp}) is already {st} under `{owner}`; re-review required."}
+    return None
+
+
+def audit_groups(store, recs, subdir, now, project=None):
     card_ns = _audit_card_numbers(recs)
+    proj_by_scan = {r["id"]: r["project"] for r in recs
+                    if isinstance(r.get("id"), str) and isinstance(r.get("project"), str) and r["project"]}
     opened, dismissed, filed = [], [], []
     raw_fs = store.get("findings")
-    for x in raw_fs if isinstance(raw_fs, list) else ():
-        if not (isinstance(x, dict) and isinstance(x.get("pairId"), str)):
-            continue
+    raw_leg = store.get("legacyFindings") if subdir == "ssot" else None
+    raw_list = [(False, x) for x in (raw_fs if isinstance(raw_fs, list) else ())
+                if isinstance(x, dict) and isinstance(x.get("pairId"), str)]
+    raw_list += [(True, x) for x in (raw_leg if isinstance(raw_leg, list) else ())
+                 if isinstance(x, dict) and isinstance(x.get("pairId"), str)]
+    ssot_exp, held_by_pair = {}, {}
+    if subdir == "ssot":
+        fn = _ssot_pair_id_fn()
+        held_states = ("Dismissed",) + AUDIT_FILED_STATES
+        for idx, (_, x) in enumerate(raw_list):
+            sid = x.get("scanId")
+            proj = (proj_by_scan.get(sid) if isinstance(sid, str) else None) or project
+            exp = fn(proj, x) if (proj and isinstance(x.get("key"), str)
+                                  and isinstance(x.get("canonical"), dict)
+                                  and isinstance(x.get("copy"), dict)) else None
+            ssot_exp[idx] = exp
+            if x.get("status") in held_states:
+                owner_key = exp if (exp is not None and exp != x["pairId"]) else x["pairId"]
+                held_by_pair.setdefault(owner_key, (x["status"], x["pairId"]))
+    for idx, (is_legacy, x) in enumerate(raw_list):
         sid = x.get("scanId")
-        cn = card_ns.get((sid, x["pairId"])) if isinstance(sid, str) else None
+        cn = card_ns.get((sid, x["pairId"])) if isinstance(sid, str) and not is_legacy else None
         item = {**x, "cardN": cn} if cn is not None else dict(x)
+        if is_legacy:
+            item["legacy"] = True
+        if subdir == "ssot":
+            flag = _ssot_rereview(item, ssot_exp.get(idx), held_by_pair)
+            if flag:
+                item.update(flag)
         if "corroboration" in x:
             corr = _audit_corroboration(x.get("corroboration"))
             if corr is None:
@@ -814,16 +867,16 @@ def audit_groups(store, recs, subdir, now):
         if subdir == "perf":
             item = {**{k: v for k, v in item.items() if k not in AUDIT_PERF_KEYS}, **_audit_perf(x, now)}
         st = x.get("status")
-        if st == "Open":
+        if st == "Open" and not is_legacy:
             opened.append(item)
         elif st == "Dismissed":
             dismissed.append(item)
-        elif st in AUDIT_FILED_STATES:
+        elif st in AUDIT_FILED_STATES or (is_legacy and (x.get("filedIssue") is not None or x.get("filedIssues"))):
             filed.append(item)
     return {"open": opened, "dismissed": dismissed, "filed": filed}
 
 
-def _audit_checkpoint(run, store):
+def _audit_checkpoint(run, store, subdir=None):
     cov = run.get("coverage")
     if not isinstance(cov, dict) or cov.get("resumable") is not True or run.get("profile") is not None \
             or not run.get("end") or run.get("state") == "done" or cov.get("truncated") \
@@ -835,6 +888,8 @@ def _audit_checkpoint(run, store):
     for item in saved.values():
         if not isinstance(item, dict) or item.get("scanId") != run["id"]:
             continue
+        if subdir == "ssot" and item.get("pairBinding") != 1:
+            return False
         result = item.get("result")
         try:
             digest = json.loads(item.get("digest"))
@@ -846,7 +901,7 @@ def _audit_checkpoint(run, store):
     return False
 
 
-def auditpart(acts, recs, subdir, now=None, prices=None):
+def auditpart(acts, recs, subdir, now=None, prices=None, project=None):
     """Project one audit's findings and action records into the live snapshot. Only perf needs now, in epoch seconds."""
     folder = os.path.join(acts, subdir)
     recs = markdead(recs)
@@ -859,11 +914,11 @@ def auditpart(acts, recs, subdir, now=None, prices=None):
     run = None if raw_run is None else _audit_run(raw_run, folder, now, prices=prices)
     same = run is None or store.get("lastScanId") == run["id"]
     cov = run and run["coverage"]
-    if run and _audit_checkpoint(raw_run, store):
+    if run and _audit_checkpoint(raw_run, store, subdir):
         run["canContinue"] = True
     if cov is None and not (running or queued) and (same or not store.get("lastScanId")):
         cov = _audit_cov(store.get("lastCoverage"))
-    groups = audit_groups(store, recs, subdir, now)
+    groups = audit_groups(store, recs, subdir, now, project=project)
     opened, dismissed, filed = groups["open"], groups["dismissed"], groups["filed"]
     store_u = store.get("unjudged")
     run_u = raw_run.get("unjudged") if raw_run is not None else None

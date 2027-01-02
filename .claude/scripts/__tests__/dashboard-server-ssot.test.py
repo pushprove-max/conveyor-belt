@@ -93,6 +93,7 @@ class SsotAuditControls(unittest.TestCase):
             (act('ssot-audit-stop', self.RUN), ['testaction', 'ssot-audit', 'stop', self.RUN]),
             (act('ssot-dismiss', self.PID, '--why', 'Intentional parallel'), ['ssot-audit', 'dismiss', self.PID, '--why', 'Intentional parallel']),
             (act('ssot-restore', self.PID), ['ssot-audit', 'restore', self.PID]),
+            (act('ssot-restore', self.PID, '--legacy'), ['ssot-audit', 'restore', self.PID, '--legacy']),
             (act('ssot-file', self.RUN, '--cards', '1,2', '--prio', 'P1', '--held', '--edit', '1', 'Consolidate helpers', body_ml),
              ['ssot-audit', 'file', self.RUN, '--cards', '1,2', '--prio', 'P1', '--held', '--edit', '1', 'Consolidate helpers', body_ml]),
             (act('ssot-file', self.RUN, '--cards', '1,2', '--batch', '--held'),

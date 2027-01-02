@@ -467,8 +467,18 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
     tried: ['claude:claude-opus-5-6:medium'],
   }];
   const w2 = v2({ query: '?tab=selfheals&view=audits&audit=ssot' });
-  const retryData = mkAuditSnap([...uItems, { pairId: 'wrapper-bypass:0123456789abcdef', cause: 'invalid_output' }]);
+  const retryData = mkAuditSnap([...uItems, {
+    pairId: 'wrapper-bypass:0123456789abcdef',
+    endpoints: ['conveyor/guards/lib/board-open.sh:12 | open_board', 'conveyor/lib/setup.sh:44 | init_board'],
+    reason: 'CANONICAL and COPY must match both mapped endpoints',
+    cause: 'invalid_output',
+  }]);
   const retryHost = retryData.panels.declined.data.heals[0];
+  retryHost.ssot.open = [{
+    pairId: 'diverged-contract:05af0876cecf046b', condition: 'Diverged', kind: 'Fact', summary: 'ARM_MS mismatch',
+    scanId: '111111111111', cardN: 1,
+    needsRereview: true, rereviewReason: 'Cited pair matches `diverged-contract:9018372a8b9ab007`, not `diverged-contract:05af0876cecf046b`; re-review required.',
+  }];
   retryHost.models.codex.push('another-model');
   retryHost.clis.codex.models = retryHost.models.codex;
   w2.DASH_APP.update.setMe({ role: 'admin' });
@@ -484,9 +494,37 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
     assert.match(w2.document.querySelector('.audit-coverage').textContent, /Reviewed 13 of 15 pairs/);
     assert.doesNotMatch(box.textContent, /13 of 15 reviewed/, 'retry panel does not repeat summary progress');
     assert.match(box.textContent, /invalid output/);
+    assert.match(box.textContent, /board-open\.sh:12 \| open_board ↔ conveyor\/lib\/setup\.sh:44 \| init_board/);
+    assert.match(box.textContent, /CANONICAL and COPY must match both mapped endpoints/);
     assert.match(box.textContent, /refused/);
     assert.doesNotMatch(box.textContent, /model refused/i);
   }
+  assert.match(w2.document.querySelector('.sh-ssot-row').textContent, /Needs re-review/);
+  assert.match(w2.document.querySelector('.sh-ssot-row').textContent, /re-review required/);
+  w2.document.querySelector('.sh-ssot-row [data-act="ssot-open"]').click();
+  assert.equal(w2.document.querySelector('.sh-ssot-row [data-act="ssot-file-held"]').disabled, true);
+  assert.equal(w2.document.querySelector('.sh-ssot-row [data-act="ssot-file-queue"]').disabled, true);
+  assert.match(w2.document.querySelector('.sh-ssot-row .sh-ssot-editor').textContent, /Re-review required before filing/);
+  // E19: displaced legacy dismissal keeps Restore visible and sends --legacy without hiding active row of the same pairId.
+  const legPid = 'diverged-contract:05af0876cecf046b';
+  retryHost.ssot.dismissed = [
+    { pairId: legPid, condition: 'Diverged', summary: 'Legacy dismissed', legacy: true, needsRereview: true, canonical: { path: 'src/b.py', line: 1, symbol: 'RETRY_WINDOW' }, copy: { path: 'src/c.py', line: 1, symbol: 'RETRY_WINDOW' } },
+    { pairId: legPid, condition: 'Diverged', summary: 'Active dismissed', canonical: { path: 'src/a.py', line: 1, symbol: 'RETRY_WINDOW' }, copy: { path: 'src/b.py', line: 1, symbol: 'RETRY_WINDOW' } },
+  ];
+  next(w2, clone(retryData));
+  w2.document.querySelector('.sh-pane-ssot .vfy-tabs button:last-child').click();
+  const legRow = w2.document.querySelector(`[data-fold="dismissed"] [data-key="dis:sample:legacy:${legPid}"]`);
+  const actRow = w2.document.querySelector(`[data-fold="dismissed"] [data-key="dis:sample:${legPid}"]`);
+  assert.ok(legRow && actRow, 'renders both legacy and active dismissed rows');
+  w2.posts.splice(0);
+  w2.reply = { ok: true, status: 200, text: async () => `Finding ${legPid}: restored` };
+  legRow.querySelector('[data-act="ssot-restore"]').click();
+  await settle(); await settle();
+  assert.deepEqual(controlPosts(w2).map((p) => [p.action, p.args]), [['ssot-restore', [legPid, '--legacy']]]);
+  assert.ok(w2.document.querySelector(`[data-fold="dismissed"] [data-key="dis:sample:${legPid}"]`), 'legacy restore keeps active dismissed row');
+  w2.posts.splice(0);
+  w2.document.querySelector('.sh-pane-ssot .vfy-kpi').click();
+  audit.open = [];
   const barButton = label => [...w2.document.querySelectorAll('.sh-unjudged button')].find(b => b.textContent === label);
   assert.equal(barButton('Retry selected').disabled, true);
   barButton('Select all visible').click();

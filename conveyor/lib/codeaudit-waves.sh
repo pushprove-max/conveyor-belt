@@ -31,7 +31,9 @@ ca_subset_dossier() { # <base dossier> <pairIds json array> <out file>
   local out
   out=$(jq -c --argjson want "$2" '
     ($want | map({key: ., value: true}) | from_entries) as $w
-    | (.candidates | map(select(any(.pairIds[]?; $w[.] == true)) | .pairIds |= map(select($w[.] == true)))) as $cs
+    | (.candidates | map(select(any(.pairIds[]?; $w[.] == true))
+        | .pairIds |= map(select($w[.] == true))
+        | if (.pairs | type) == "object" then .pairs |= with_entries(select($w[.key] == true)) else . end)) as $cs
     | . + {candidates: $cs, includedGroups: ($cs | length),
            expectedPairs: ([$cs[] | .pairIds[]?] | unique | length)}' "$1" 2>/dev/null) || return 1
   taput "$3" "$out"
@@ -39,24 +41,15 @@ ca_subset_dossier() { # <base dossier> <pairIds json array> <out file>
 
 # Build structured unjudged entries for pairIds from a dossier file.
 ca_make_unjudged() { # <dossier file> <pairIds json array> <cause> <model spec>
-  jq -c --argjson want "$2" --arg cause "$3" --arg by "$4" '
-    ([.candidates[]? | . as $c | ($c.pairIds[]? | {
-        key: .,
-        value: {
-          detector: ($c.kind // $c.detector // null),
-          location: (if ($c.locations[0] | type) == "object" then
-              "\($c.locations[0].path):\($c.locations[0].line // $c.locations[0].startLine // "")"
-              + (if (($c.locations[0].symbol // "") != "") then " | \($c.locations[0].symbol)" else "" end)
-            else null end)
-        }
-      })] | from_entries) as $meta
+  jq -c --argjson want "$2" --arg cause "$3" --arg by "$4" "$CA_PAIR_META"'
+    ca_pair_meta(.) as $meta
     | [$want[] | . as $pid | {
         pairId: $pid,
         detector: ($meta[$pid].detector // null),
         location: ($meta[$pid].location // null),
         cause: $cause, tried: (if $by=="" then [] else [$by] end),
         refusedBy: (if $by == "" then null else $by end)
-      }]' "$1" 2>/dev/null
+      } + (if ($meta[$pid].endpoints // null) != null then {endpoints: $meta[$pid].endpoints} else {} end)]' "$1" 2>/dev/null
 }
 
 # Resolve the account name for one CLI from the control record (claude -> .account, codex -> accountOrder.codex[0]).

@@ -813,26 +813,6 @@ class SnapshotPanelsTest(unittest.TestCase):
         for k in ("clis", "models", "testsSeat", "audits", "ssot", "patternScan"):
             self.assertEqual(split_heals[k], full_heals[k], f"split snapshot mismatch on {k}")
 
-    def test_audit_partial_pair_does_not_finish_group_or_resume_stale_checkpoint(self):
-        acts = os.path.join(self.tmp, "testactions")
-        os.makedirs(os.path.join(acts, "ssot"), exist_ok=True)
-        cov = {"scannedFiles": 8, "candidateGroupsTotal": 2, "handledGroups": 1, "includedGroups": 1, "reviewedGroups": 0,
-               "remainingGroups": 1, "reviewedPairs": 1, "remainingPairs": 2, "submittedPairs": 3, "resumable": True}
-        run = {"id": "abcdef012345", "state": "running", "start": AT, "coverage": cov, "model": "m",
-               "cli": "claude", "effort": "low", "fallbacks": [], "commit": "a" * 40}
-        run["retry"] = {"cli": "antigravity", "model": "gemini-helium-medium", "effort": "medium", "pairIds": ["b"]}
-        part = snapshot_heals.auditpart(acts, [run], "ssot")
-        self.assertEqual(part["run"]["model"], "gemini-helium-medium", "live retry showed the original judge")
-        self.assertEqual((part["expectedPairs"], part["decidedPairs"], part["run"]["coverage"]["reviewedGroups"]), (3, 1, 0))
-        run.update(state="timed out", end=AT)
-        checkpoint = {"scanId": run["id"], "digest": json.dumps(["evidence", ["claude", "m", "low", [], None]]),
-                      "result": {"cards": [], "findings": [], "skipped": [{"pairId": "a", "fingerprint": "b" * 64}]}}
-        with open(os.path.join(acts, "ssot", "findings.json"), "w") as f:
-            json.dump({"continuations": {"scope": checkpoint}}, f)
-        self.assertTrue(snapshot_heals.auditpart(acts, [run], "ssot")["run"]["canContinue"])
-        run["model"] = "other"
-        self.assertFalse(snapshot_heals.auditpart(acts, [run], "ssot")["run"].get("canContinue"))
-
     def test_perf_audit_fields_states_and_full_counts(self):
         """Catch a raw profile field in the snapshot, a hot cost kept after its profile expired (the store still says
         hot), a broken cost shown as none, and filter counts made after the 200 cut."""

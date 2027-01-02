@@ -264,14 +264,14 @@ psheld() { # <cards>
 # and marking it filed, and the mark helper takes the lock no second time. Fails, with why on stderr, when a card may
 # not be filed or the store's lock cannot be taken or its store does not read. Not run in a subshell: the lock is held
 # on the caller's descriptor.
-pscardok() { # <card or cards json> <what> [<store> <lock> <held fn> <label> <plural>]
-  local out='' cards=$1 store=${3:-$PSSTORE} lock=${4:-$PSLOCK} held=${5:-psheld} label=${6:-} plural=${7:-cards}
+pscardok() { # <card or cards json> <what> [<store> <lock> <held fn> <label> <plural> <scan record>]
+  local out='' cards=$1 store=${3:-$PSSTORE} lock=${4:-$PSLOCK} held=${5:-psheld} label=${6:-} plural=${7:-cards} rec_path=${8:-}
   [[ $cards == \[* ]] || cards="[$cards]"
   [ -z "${pslockfd:-}" ] || exec {pslockfd}>&-
   pslockfd=''
   [[ $lock != */* ]] || mkdir -p "$TESTACTS/${lock%/*}" 2>/dev/null
   { exec {pslockfd}>>"$TESTACTS/$lock"; } 2>/dev/null && flock "$pslockfd" || out="the lock of $TESTACTS/$store could not be taken"
-  [ -n "$out" ] || out=$("$held" "$cards") || out="$TESTACTS/$store does not read, so ${label:-card $(jq -r '.[0].n' <<<"$cards")} cannot be checked"
+  [ -n "$out" ] || out=$("$held" "$cards" "$rec_path") || out="$TESTACTS/$store does not read, so ${label:-card $(jq -r '.[0].n' <<<"$cards")} cannot be checked"
   [ -n "$out" ] || return 0
   echo "conveyor: the $2: $out: it and the $plural after it were not filed" >&2
   return 1

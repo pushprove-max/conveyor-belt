@@ -403,7 +403,7 @@ def pattern_scan_ok(a, v):
         return len(v) == 1 and _base.RUN_ID.fullmatch(v[0]) is not None
     if is_audit_action(a) and a.endswith('-restore'):
         _, pair_id = CODE_AUDITS[a.partition('-')[0]]
-        return len(v) == 1 and pair_id.fullmatch(v[0]) is not None
+        return (len(v) == 1 or (a == 'ssot-restore' and len(v) == 2 and v[1] == '--legacy')) and pair_id.fullmatch(v[0]) is not None
     return (a == 'pattern-scan-dismiss' or is_audit_action(a)) and ps_fault(a, v) is None
 
 

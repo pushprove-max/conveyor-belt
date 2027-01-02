@@ -321,8 +321,8 @@ EOF
   # wait_until: background judge session completion is reported via action record state.
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "scan not done"
   prompt=$(cat "$STUB"/ta-prompt.*)
-  grep -Fq "Already handled pairIds (do not propose): $p1 (Dismissed)" <<<"$prompt" \
-    || fail "mixed-group held pairId missing from prompt: $prompt"
+  grep -Fq "Already handled pairIds (do not propose): $p1 (Dismissed)" <<<"$prompt" && grep -Fq 'every unhandled pairId' <<<"$prompt" \
+    || fail "mixed-group held pairId missing from prompt or prompt contradicts it: $prompt"
   for omitted in "$pid_const" "$old_v" "$old_f" "$old_l"; do
     ! grep -Fq "$omitted" <<<"$prompt" || fail "prompt included held pairId not in filtered dossier ($omitted)"
   done
@@ -495,3 +495,4 @@ t_ssotbadstore() {
   jq -e '.modelSkipped == true and .watermarkHeld == false' "$ta/$id2.json" > /dev/null \
     || fail "recovery scan record unexpected: $(cat "$ta/$id2.json")"
 }
+

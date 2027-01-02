@@ -70,22 +70,41 @@ SPEC = auditcommon.AuditSpec(
 STRAY_TAG_RE = SPEC.stray_tag_re
 
 
+def _parse_location(cand_id, label, loc):
+    if isinstance(loc, dict):
+        path, symbol = loc.get('path'), loc.get('symbol')
+        start = loc.get('line')
+        # Facts and wrapper calls occupy a single line.
+        end = loc.get('endLine', start)
+        if (isinstance(path, str) and _valid_repo_path(path)
+                and isinstance(symbol, str) and symbol.strip()
+                and type(start) is int and type(end) is int and 1 <= start <= end):
+            return {'path': path, 'startLine': start, 'endLine': end, 'symbol': symbol}
+    raise ValueError(f'dossier candidate {cand_id} has invalid {label}: {loc!r}')
+
+
 def _candidate_locations(cand):
     locations = cand.get('locations')
     if not isinstance(locations, list) or not locations:
         raise ValueError(f'dossier candidate {cand.get("id")} needs locations')
     for i, loc in enumerate(locations, 1):
-        if isinstance(loc, dict):
-            path, symbol = loc.get('path'), loc.get('symbol')
-            start = loc.get('line')
-            # Facts and wrapper calls occupy a single line.
-            end = loc.get('endLine', start)
-            if (isinstance(path, str) and _valid_repo_path(path)
-                    and isinstance(symbol, str) and symbol.strip()
-                    and type(start) is int and type(end) is int and 1 <= start <= end):
-                yield {'path': path, 'startLine': start, 'endLine': end, 'symbol': symbol}
-                continue
-        raise ValueError(f'dossier candidate {cand.get("id")} has invalid location {i}: {loc!r}')
+        yield _parse_location(cand.get('id'), f'location {i}', loc)
+
+
+def _candidate_pairs(cand, require_pairs):
+    raw = cand.get('pairs')
+    if raw is None:
+        if require_pairs:
+            raise ValueError(f'dossier candidate {cand.get("id")} needs pairs map')
+        return None
+    if not isinstance(raw, dict):
+        raise TypeError(f'dossier candidate {cand.get("id")} pairs must be an object')
+    out = {}
+    for pid, eps in raw.items():
+        if not isinstance(eps, list) or len(eps) != 2:
+            raise ValueError(f'dossier candidate {cand.get("id")} pair {pid!r} needs exactly 2 endpoints')
+        out[pid] = [_parse_location(cand.get('id'), f'pair {pid} endpoint {i}', ep) for i, ep in enumerate(eps, 1)]
+    return out
 
 
 def _load_dossier_pairs(dossier_path, sha, spec=SPEC):
@@ -100,23 +119,175 @@ def _load_dossier_pairs(dossier_path, sha, spec=SPEC):
     for cand in dossier['candidates']:
         if not isinstance(cand, dict) or not isinstance(cand.get('pairIds'), list):
             raise TypeError(f'invalid dossier candidate: {cand!r}')
-        meta = {'groupId': cand.get('id'), 'detectorKind': cand.get('kind'), 'key': cand.get('key'),
-                'locations': list(_candidate_locations(cand)), 'evidenceFingerprint': cand.get('evidenceFingerprint')}
+        locations = list(_candidate_locations(cand))
+        pair_eps = _candidate_pairs(cand, spec is SPEC)
+        base_meta = {'groupId': cand.get('id'), 'detectorKind': cand.get('kind'), 'key': cand.get('key'),
+                     'locations': locations, 'evidenceFingerprint': cand.get('evidenceFingerprint')}
         if 'witness' in cand:
-            meta['witness'] = cand['witness']
+            base_meta['witness'] = cand['witness']
         if 'cwe' in cand:
-            meta['cwe'] = cand['cwe']
+            base_meta['cwe'] = cand['cwe']
         if 'measured' in cand:  # from perfprofile.measure(), never from the judge
-            meta['measured'] = cand['measured']
+            base_meta['measured'] = cand['measured']
         for pid in cand['pairIds']:
             if not isinstance(pid, str) or not spec.pair_id_re.fullmatch(pid):
                 raise ValueError(f'invalid dossier pairId: {pid!r}')
+            if pair_eps is not None:
+                if pid not in pair_eps:
+                    raise ValueError(f'dossier candidate {cand.get("id")} is missing pair mapping for {pid}')
+                meta = {**base_meta, 'pairLocations': pair_eps[pid]}
+            else:
+                meta = base_meta
             pair_meta.setdefault(pid, meta)
     return pair_meta
 
 
 def _overlaps(a, b):
     return a['path'] == b['path'] and a['startLine'] <= b['endLine'] and b['startLine'] <= a['endLine']
+
+
+def _fmt_ep(loc):
+    rng = f'{loc["startLine"]}-{loc["endLine"]}' if loc['endLine'] != loc['startLine'] else str(loc['startLine'])
+    return f'{loc["path"]}:{rng} | {loc["symbol"]}'
+
+
+def pair_id_for_finding(project, finding):
+    """Recompute the expected SSOT pairId from a stored finding's canonical and copy endpoints."""
+    if not isinstance(finding, dict) or not isinstance(project, str) or not project:
+        return None
+    pid, key = finding.get('pairId'), finding.get('key')
+    cn, cp = finding.get('canonical'), finding.get('copy')
+    if not (isinstance(pid, str) and ':' in pid and isinstance(key, str) and key
+            and isinstance(cn, dict) and isinstance(cp, dict)):
+        return None
+    kind = pid.partition(':')[0]
+    vals = (cn.get('path'), cn.get('symbol'), cp.get('path'), cp.get('symbol'))
+    if not all(isinstance(v, str) and v for v in vals):
+        return None
+    cn_path, cn_sym, cp_path, cp_sym = vals
+    if kind == 'diverged-contract':
+        return scan.pair_id(project, kind, key, (cn_path, key), (cp_path, key))
+    if kind == 'duplicate-helper':
+        na, nb = scan.norm_key(cn_sym), scan.norm_key(cp_sym)
+        return scan.pair_id(project, kind, min(na, nb), (cn_path, na), (cp_path, nb))
+    if kind == 'wrapper-bypass':
+        return scan.pair_id(project, kind, key, (cn_path, scan.norm_key(cn_sym)), (cp_path, scan.norm_key(cp_sym)))
+    return None
+
+
+def held_pair_map(store, project, statuses, want=None):
+    """Return {pairId: status} for held findings, skipping miscredited SSOT findings that need re-review."""
+    findings = store.get('findings') if isinstance(store, dict) and isinstance(store.get('findings'), list) else None
+    if findings is None or not all(isinstance(f, dict) and isinstance(f.get('pairId'), str) for f in findings):
+        raise ValueError('store has invalid findings array')
+    wanted = set(want) if want is not None else None
+    status_set = set(statuses)
+    out = {}
+    for f in findings:
+        st = f.get('status')
+        if st not in status_set:
+            continue
+        pid = f['pairId']
+        exp = pair_id_for_finding(project, f)
+        if exp is not None and exp != pid:
+            continue
+        if wanted is None or pid in wanted:
+            out.setdefault(pid, st)
+    return out
+
+
+def miscredited_match_keys(store, project, incoming):
+    """Return value keys for store.findings rows citing another pair when incoming has a corrected finding."""
+    if isinstance(store, str):
+        with open(store, encoding='utf-8') as fh:
+            store = json.load(fh)
+    findings = store.get('findings') if isinstance(store, dict) and isinstance(store.get('findings'), list) else None
+    if findings is None:
+        raise ValueError('store has no findings array')
+    corrected = {
+        rec['pairId'] for rec in (incoming or ())
+        if isinstance(rec, dict) and isinstance(rec.get('pairId'), str)
+        and pair_id_for_finding(project, rec) == rec['pairId']
+    }
+    if not corrected:
+        return []
+    out, seen = [], set()
+    for f in findings:
+        if not isinstance(f, dict):
+            continue
+        pid = f.get('pairId')
+        if pid not in corrected:
+            continue
+        exp = pair_id_for_finding(project, f)
+        if exp is not None and exp != pid:
+            cn, cp = f['canonical'], f['copy']
+            sig = (pid, f.get('key'), cn['path'], cn['symbol'], cp['path'], cp['symbol'])
+            if sig not in seen:
+                seen.add(sig)
+                out.append({
+                    'pairId': pid, 'key': f.get('key'),
+                    'cnPath': cn['path'], 'cnSym': cn['symbol'],
+                    'cpPath': cp['path'], 'cpSym': cp['symbol'],
+                })
+    return out
+
+
+def check_card_holds(store_path, project, cards, gone, scan_path=None):
+    """Return refusal reasons for SSOT cards whose finding is miscredited or duplicates a held cited pair."""
+    from pylib.snapshot.heals import AUDIT_FILED_STATES
+    if store_path:
+        with open(store_path, encoding='utf-8') as fh:
+            store = json.load(fh)
+        findings = store.get('findings') if isinstance(store, dict) and isinstance(store.get('findings'), list) else None
+        if findings is None:
+            raise ValueError(f'{store_path} has no findings array')
+        legacy = store.get('legacyFindings') if 'legacyFindings' in store else []
+        if not isinstance(legacy, list):
+            raise ValueError(f'{store_path} has invalid legacyFindings array')
+    else:
+        findings, legacy = [], []
+    scan_by_pid = {}
+    if scan_path:
+        with open(scan_path, encoding='utf-8') as fh:
+            scan_doc = json.load(fh)
+        scan_fs = scan_doc.get('findings') if isinstance(scan_doc, dict) and isinstance(scan_doc.get('findings'), list) else None
+        if scan_fs is None:
+            raise ValueError(f'{scan_path} has no findings array')
+        for f in scan_fs:
+            if isinstance(f, dict) and isinstance(f.get('pairId'), str):
+                scan_by_pid.setdefault(f['pairId'], pair_id_for_finding(project, f))
+    held_states = {'Dismissed', *AUDIT_FILED_STATES}
+    by_pid, held_by_exp = {}, {}
+    for is_legacy, rows in ((False, findings), (True, legacy)):
+        for f in rows:
+            if not isinstance(f, dict) or not isinstance(f.get('pairId'), str):
+                continue
+            pid = f['pairId']
+            exp = pair_id_for_finding(project, f)
+            if not is_legacy:
+                by_pid[pid] = exp
+            if f.get('status') in held_states:
+                owner_key = exp if (exp is not None and exp != pid) else pid
+                held_by_exp.setdefault(owner_key, (f['status'], pid))
+    msgs = []
+    for c in cards:
+        pid = str(c.get('pairId', ''))
+        if pid in gone:
+            continue
+        exp = scan_by_pid[pid] if pid in scan_by_pid else by_pid.get(pid)
+        if exp is not None and exp != pid:
+            msgs.append(f'card {c.get("n")} is for finding {pid}, whose cited pair matches {exp}; re-review required')
+            continue
+        key = exp if exp is not None else pid
+        if key in held_by_exp:
+            st, other = held_by_exp[key]
+            if other != pid:
+                msgs.append(f'card {c.get("n")} is for finding {pid}, whose cited pair is already {st} under {other}')
+            elif st == 'Dismissed':
+                msgs.append(f'card {c.get("n")} is for finding {pid}, which the owner dismissed')
+            else:
+                msgs.append(f'card {c.get("n")} is for finding {pid}, which is already {st}')
+    return '; '.join(msgs)
 
 
 def _gate_finding(f, pair_meta, dismissed, seen, entries, blobs, spec=SPEC, bind=None, check=None):
@@ -145,7 +316,8 @@ def _gate_finding(f, pair_meta, dismissed, seen, entries, blobs, spec=SPEC, bind
             production |= prod
     if not production:
         return f'FINDING {pid}: no production file in quoted spans'
-    return (bind or _bind_ssot)(pid, cn, cp, pair_meta[pid]['locations'])
+    targets = pair_meta[pid]['locations'] if bind else pair_meta[pid].get('pairLocations', pair_meta[pid]['locations'])
+    return (bind or _bind_ssot)(pid, cn, cp, targets)
 
 
 def bind_sides(pid, first, second, locations, *, spec):
@@ -156,12 +328,16 @@ def bind_sides(pid, first, second, locations, *, spec):
 
 
 def _bind_ssot(pid, cn, cp, locations):
-    if not any(_overlaps(cn, loc) for loc in locations):
-        return f'FINDING {pid}: canonical quote does not overlap a candidate location'
-    if not any(_overlaps(cp, loc) or re.search(rf'(?<!\w){re.escape(loc["symbol"])}(?!\w)', cp['quote'])
-               for loc in locations):
-        return f'FINDING {pid}: copy quote must overlap a candidate location or name a candidate symbol'
-    return None
+    if len(locations) != 2:
+        return f'FINDING {pid}: candidate pair needs exactly 2 mapped endpoints'
+    a, b = locations
+    if not cp:
+        return f'FINDING {pid}: COPY quote is required for {_fmt_ep(a)} and {_fmt_ep(b)}'
+    if (bind_sides(pid, cn, cp, [a, b], spec=SPEC) is None
+            or bind_sides(pid, cn, cp, [b, a], spec=SPEC) is None):
+        return None
+    return (f'FINDING {pid}: CANONICAL and COPY must match both mapped endpoints '
+            f'({_fmt_ep(a)} and {_fmt_ep(b)})')
 
 
 def _link_cards(kept_findings, kept_by_pair, raw_cards, skipped):
@@ -186,12 +362,6 @@ def _link_cards(kept_findings, kept_by_pair, raw_cards, skipped):
             skipped.append({'line': f['line'], 'about': f['pairId'], 'why': f'FINDING {f["pairId"]} has no valid CARD block'})
             continue
         final_findings.append(f)
-    if len(final_findings) > sa.MAX_GROUPS:
-        for extra in final_findings[sa.MAX_GROUPS:]:
-            skipped.append({'line': extra['line'], 'about': extra['pairId'], 'why': f'FINDING {extra["pairId"]} is over the limit of {sa.MAX_GROUPS} findings'})
-        final_findings = final_findings[:sa.MAX_GROUPS]
-        keep_ids = {f['pairId'] for f in final_findings}
-        kept_cards = [c for c in kept_cards if c['pairId'] in keep_ids]
     return final_findings, kept_cards
 
 
@@ -206,34 +376,60 @@ def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='',
     lines = raw_text[:-1].split('\n') if raw_text.endswith('\n') else (raw_text.split('\n') if raw_text else [])
     raw_declined = []
     raw_findings, raw_cards, skipped = auditcommon._parse_blocks(lines, spec, declined=raw_declined)
-    seen = dismissed | {f['pairId'] for f in raw_findings}
+    decision_counts = {}
+    for f in raw_findings:
+        decision_counts.setdefault(f['pairId'], []).append('FINDING')
+    for item in skipped:
+        if 'pairId' in item:
+            decision_counts.setdefault(item['pairId'], []).append('SKIP')
+        elif item.get('about') in pair_meta:
+            why_s = str(item.get('why', ''))
+            if why_s.startswith('FINDING'):
+                decision_counts.setdefault(item['about'], []).append('FINDING')
+            elif why_s.startswith('SKIP'):
+                decision_counts.setdefault(item['about'], []).append('SKIP')
+    for item in raw_declined:
+        decision_counts.setdefault(item['about'], []).append('DECLINED')
+
+    def conflict_why(pid):
+        kinds = decision_counts.get(pid, ())
+        if len(kinds) <= 1:
+            return None
+        uniq = sorted(set(kinds))
+        desc = ', '.join(uniq) if len(uniq) > 1 else f'{len(kinds)} {uniq[0]} blocks'
+        return f'conflicting decisions for {pid} ({desc})'
+
     valid_skips = 0
     for item in skipped:
         if 'pairId' not in item:
             continue
         pid = item.pop('pairId')
         fp = pair_meta.get(pid, {}).get('evidenceFingerprint')
+        cwhy = conflict_why(pid)
         if pid not in pair_meta:
             item.update(about=pid, why='SKIP is not a candidate pairId of the dossier')
-        elif pid in seen:
-            item.update(about=pid, why='SKIP duplicates a decision for this pairId')
+        elif pid in dismissed:
+            item.update(about=pid, why=f'SKIP {pid} was dismissed by the owner')
+        elif cwhy:
+            item.update(about=pid, why=cwhy)
         elif not isinstance(fp, str) or not sa.FINGERPRINT_RE.fullmatch(fp):
             item.update(about=pid, why='SKIP needs a valid dossier evidenceFingerprint')
         else:
             item.update(pairId=pid, fingerprint=fp)
-            seen.add(pid)
             valid_skips += 1
 
     kept_declined = []
     for item in raw_declined:
         pid = item['about']
+        cwhy = conflict_why(pid)
         if pid not in pair_meta:
             skipped.append({'line': item['line'], 'about': pid, 'why': 'DECLINED is not a candidate pairId of the dossier'})
-        elif pid in seen:
-            skipped.append({'line': item['line'], 'about': pid, 'why': 'DECLINED duplicates a decision for this pairId'})
+        elif pid in dismissed:
+            skipped.append({'line': item['line'], 'about': pid, 'why': f'DECLINED {pid} was dismissed by the owner'})
+        elif cwhy:
+            skipped.append({'line': item['line'], 'about': pid, 'why': cwhy})
         else:
             kept_declined.append(item)
-            seen.add(pid)
 
     paths = {f[label.lower()]['path'] for f in raw_findings for label in spec.labels if label.lower() in f}
     entries, blobs = _load_pinned_blobs(root, sha, paths)
@@ -243,9 +439,14 @@ def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='',
         if why:
             skipped.append({'line': f['line'], 'about': f['pairId'], 'why': why})
             continue
+        cwhy = conflict_why(f['pairId'])
+        if cwhy:
+            skipped.append({'line': f['line'], 'about': f['pairId'], 'why': cwhy})
+            continue
         enriched = {**f, **pair_meta[f['pairId']]}
-        del enriched['locations']
-        del enriched['evidenceFingerprint']
+        enriched.pop('locations', None)
+        enriched.pop('pairLocations', None)
+        enriched.pop('evidenceFingerprint', None)
         kept_by_pair[f['pairId']] = enriched
         kept_findings.append(enriched)
     final_findings, kept_cards = _link_cards(kept_findings, kept_by_pair, raw_cards, skipped)
