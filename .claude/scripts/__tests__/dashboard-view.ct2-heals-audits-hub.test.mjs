@@ -1118,12 +1118,20 @@ test('all-projects paging ranks P1 on page 1, expired page transition asks to re
   assert.match($(wCapFlip, '.sh-pane-ssot .sh-audit-pages').textContent, /Audit results changed/);
   assert.equal($(wCapFlip, '.sh-pane-ssot .sh-audit-pages button').textContent, 'Reload page 1');
 
-  // E13: in local/unpaged Open paging, removing the first finding so total shrinks from 51 to 50 must ask to reload
-  // page 1 before clamping the page number back to 1 (avoiding silently repeating 49 findings).
+  // E13: in local/unpaged Open paging, shrinking from 51 to 50 (either removing the sole page-2 finding while the first
+  // 50 IDs stay unchanged, or removing the first finding) must ask to reload page 1 before clamping back to page 1.
   const ssot51 = Array.from({ length: 51 }, (_, i) => make(i + 1, 'Exact copy', newAt));
   const wShrink = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' },
     makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: ssot51, priorities: ssotPrios, dismissed: [], filed: [] } }));
   const shrinkIds = () => Array.from(wShrink.document.querySelectorAll('.sh-pane-ssot [data-pair]'), el => el.dataset.pair);
+  $(wShrink, '.sh-pane-ssot .sh-audit-pages button:last-child').click();
+  assert.deepEqual(shrinkIds(), [ssot51[50].pairId]);
+  snap(wShrink, makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: ssot51.slice(0, 50), priorities: ssotPrios, dismissed: [], filed: [] } }));
+  assert.match($(wShrink, '.sh-pane-ssot .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wShrink, '.sh-pane-ssot .sh-audit-pages button').textContent, 'Reload page 1');
+  $(wShrink, '.sh-pane-ssot .sh-audit-pages button').click();
+  assert.deepEqual(shrinkIds(), ssot51.slice(0, 50).map(r => r.pairId));
+  snap(wShrink, makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: ssot51, priorities: ssotPrios, dismissed: [], filed: [] } }));
   $(wShrink, '.sh-pane-ssot .sh-audit-pages button:last-child').click();
   assert.deepEqual(shrinkIds(), [ssot51[50].pairId]);
   snap(wShrink, makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: ssot51.slice(1), priorities: ssotPrios, dismissed: [], filed: [] } }));

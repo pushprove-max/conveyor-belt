@@ -416,7 +416,8 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     const total = result ? result.total : rows.length;
     if (!revision) {
       const prevStart = (state.number - 1) * size;
-      if (ui.tab === 'open' && state.number > 1 && state.matches && !samePrefix(state.matches, rows, prevStart)) {
+      if (ui.tab === 'open' && state.number > 1 && state.matches &&
+          (rows.length <= prevStart || !samePrefix(state.matches, rows, prevStart))) {
         state.error = CHANGED_MSG;
         state.changed = true;
         return { shown: [], more: [statusBar(repo, state)], pending: true };
