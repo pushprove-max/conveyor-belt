@@ -211,16 +211,16 @@ class OutsideCostTotals(unittest.TestCase):
                 os.utime(p, (MIDWEEK_NOW, MIDWEEK_NOW))
             host = {"records": [{"repo": "p", "main": str(root / "p"), "lanes": {"research": {"worktree": str(lane)}}}]}
             lmap = [(str(lane), "p")]
-            real_open = open
+            real_open = limit._starters.open_validated_file
 
-            def deny_bad(path, *args, **kwargs):
+            def deny_bad(path, allowed_roots):
                 if str(path) == str(bad):
                     raise PermissionError(13, "denied", str(path))
-                return real_open(path, *args, **kwargs)
+                return real_open(path, allowed_roots)
 
             missed = []
             with mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DATA_DIR": "", "XDG_STATE_HOME": str(home / ".local/state")}), \
-                    mock.patch.object(limit._outside, "open", deny_bad, create=True):
+                    mock.patch.object(limit._starters, "open_validated_file", deny_bad):
                 extra = limit.antigravity_lane_requests(home, cache, MIDWEEK_NOW - 60, MIDWEEK_NOW, lmap, missed=missed)
             out = limit.outside_cost([], host, str(root / "p"), MIDWEEK_NOW - 60, MIDWEEK_NOW, {}, None,
                                      extra_lanes=extra, lane_missed=missed)

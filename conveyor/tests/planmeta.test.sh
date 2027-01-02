@@ -266,3 +266,19 @@ t_planbudgetset() {
   [ "$(pl_rec "$PFID" '[.planusd, .planRev] | @tsv')" = $'0.000001\t'"$((rev + 1))" ] \
     || fail "smallest valid dollar amount wrong: $(pl_rec "$PFID" .)"
 }
+
+# Bug it catches (#4981 E5): planspend() dropped Antigravity conversation_id, so outside-cost exclusions could not skip it.
+t_planagyid() {
+  setup '[]'
+  mkdir -p "$ST/plans" || fail "plans directory"
+  cat > "$T/$CASE/agy.out" <<'EOF'
+{"event":"init","init":{"model":"gemini-4-neon-high","conversation_id":"conv-plan-1"}}
+{"event":"result","result":{"conversation_id":"conv-plan-1","status":"SUCCESS","num_turns":1,"usage":{"input_tokens":100,"cache_read_tokens":0,"output_tokens":20}}}
+EOF
+  fx_in '. "$HERE/lib/planrun.sh" || exit 1
+    stepsusd() { echo 0.25; }
+    planspend "{\"plan\":\"0123456789ab\",\"run\":1,\"cli\":\"antigravity\"}" antigravity gemini-4-neon-high "" "'"$T/$CASE/agy.out"'"'
+  [ "$RC" = 0 ] || fail "planspend failed (rc=$RC): $(cat "$T/$CASE/run.out")"
+  jq -e '.step.agyId == "conv-plan-1"' "$ST/plans/spend.jsonl" > /dev/null \
+    || fail "planspend did not keep Antigravity conversation_id as step.agyId: $(cat "$ST/plans/spend.jsonl")"
+}

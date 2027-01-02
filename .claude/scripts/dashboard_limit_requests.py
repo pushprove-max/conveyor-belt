@@ -11,11 +11,17 @@ import shutil
 import stat
 import subprocess
 import sys
-from datetime import datetime, timedelta
 
 import dashboard_limit_pricing as _pricing
 import dashboard_limit_probes as _probes
 import dashboard_limit_usage as _usage
+from dashboard_limit_rollups import (  # noqa: F401
+    api_week,
+    billing,
+    cache_day,
+    cache_write_pct,
+    model_calls,
+)
 
 
 def under(folder, roots):
@@ -78,16 +84,17 @@ def request_cache_scope():
 
 
 def _valid_claude_cache(cache):
-    # Version 9 drops only the unused side map. Version 8 has the same rows and offsets.
-    return (isinstance(cache, dict) and cache.get("version") in (8, 9)
-            and all(isinstance(cache[k], dict) for k in ("offsets", "requests", "cwd", "session"))
+    # Version 10 adds per-session start/entrypoint/last/cwd metadata and session file paths for starter matching.
+    return (isinstance(cache, dict) and cache.get("version") == 10
+            and all(isinstance(cache[k], dict) for k in ("offsets", "requests", "cwd", "session", "sessions", "sessionFiles"))
             and all(isinstance(v, list) for v in cache["requests"].values())
             and isinstance(cache.get("unread", []), list))
 
 
 def _valid_codex_cache(cache):
-    return (isinstance(cache, dict) and cache.get("version") == 6
-            and all(isinstance(cache[k], dict) for k in ("files", "requests", "cwd", "session"))
+    # Version 7 adds per-session start/source/parent/cwd/last/thread metadata and session file paths.
+    return (isinstance(cache, dict) and cache.get("version") == 7
+            and all(isinstance(cache[k], dict) for k in ("files", "requests", "cwd", "session", "sessions", "sessionFiles"))
             and isinstance(cache.get("unread", []), list))
 
 
@@ -153,7 +160,7 @@ def picked(seen, where, sess, since, now, roots, places):
     return [seen[k] for k in keys]
 
 
-def requests(projects, cache_path, since, now, roots=None, places=None):
+def requests(projects, cache_path, since, now, roots=None, places=None, *, meta_out=None):
     """Each distinct API request's row from Claude Code's transcripts (subagents included) since `since`.
 
     A week of transcripts runs to gigabytes, so each file is read once from the
@@ -161,20 +168,56 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
     and the working folder its session ran in. With `roots`, only the requests
     of sessions run in those folders are returned: one project's own. A list
     given as `places` is filled with each returned row's (working folder,
-    session id), in the same order.
+    session id), in the same order. A dict given as `meta_out` receives
+    `sessions` ({sid: [start, entrypoint, last, cwd]}) and `files` ({sid: [path, ...]}).
     """
     # A call that returns the cache unchanged writes no file: an older one left readable by others is narrowed here.
     _usage.private_mode(cache_path)
     if not os.path.isdir(projects):
         return None
-    # Version 5 also keeps requests logged without a requestId, version 6 each request's session,
-    # version 7 whether it was a sidechain's, version 8 a line with neither requestId nor message id (counted
-    # under its own uuid, which version 7 skipped at an offset it never reads again); an older cache is read again.
     reused, state = _load_state(cache_path, _valid_claude_cache, since, now)
     if reused:
+        if meta_out is not None:
+            cached = _load_cache(cache_path, _valid_claude_cache)
+            meta_out["sessions"] = cached.get("sessions", {})
+            meta_out["files"] = cached.get("sessionFiles", {})
         return picked(*state, since, now, roots, places)
     cache, seen, where, sess, missing = state
     offsets = cache.get("offsets", {})
+    sessions_meta = {k: list(v) for k, v in (cache.get("sessions") or {}).items() if isinstance(v, list) and len(v) == 4}
+    session_files = {}
+    for k, paths in (cache.get("sessionFiles") or {}).items():
+        if isinstance(paths, list):
+            kept = [p for p in paths if isinstance(p, str)]
+            if kept:
+                session_files[k] = kept
+
+    def _note_claude_meta(r):
+        sid = r.get("sessionId")
+        if not isinstance(sid, str) or not sid:
+            return
+        at = _usage.epoch(r.get("timestamp"))
+        ep = r.get("entrypoint") if isinstance(r.get("entrypoint"), str) else None
+        cwd = r.get("cwd") if isinstance(r.get("cwd"), str) else None
+        cur = sessions_meta.get(sid)
+        if cur is None:
+            sessions_meta[sid] = [at, ep, at, cwd]
+        else:
+            if at is not None and (cur[0] is None or at < cur[0]):
+                cur[0] = at
+            if ep is not None and cur[1] is None:
+                cur[1] = ep
+            if at is not None and (cur[2] is None or at > cur[2]):
+                cur[2] = at
+            if cwd is not None and cur[3] is None:
+                cur[3] = cwd
+
+    def _add_session_file(sid, path):
+        if isinstance(sid, str) and sid:
+            lst = session_files.setdefault(sid, [])
+            if path not in lst:
+                lst.append(path)
+
     # A file or folder deleted since it was listed is gone, and its cached rows stay. One that is there
     # and cannot be read leaves the totals unknown: a smaller number would read as measured.
     # `missing` carries such paths across calls until one reads them: a later call from a later `since`
@@ -205,6 +248,7 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
                     continue
                 if st.st_size < off:
                     off = 0  # rewritten in place: request ids are keys, so a re-read never double counts
+                need_first_ts = off == 0
                 # Line by line: the Linux service caps the collector at 8 GB.
                 with open(path, "rb") as f:
                     f.seek(off)
@@ -212,13 +256,22 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
                         if not line.endswith(b"\n"):
                             break  # a half-written last line waits for the next call
                         off += len(line)
-                        if b'"usage"' not in line:
+                        has_usage = b'"usage"' in line
+                        has_ep = b'"entrypoint"' in line
+                        if not (has_usage or has_ep or need_first_ts):
                             continue
                         try:
                             r = json.loads(line)
                         except ValueError:
                             continue
-                        row = _usage.request_row(r) if isinstance(r, dict) else None
+                        if not isinstance(r, dict):
+                            continue
+                        if need_first_ts and r.get("timestamp") and isinstance(r.get("sessionId"), str):
+                            need_first_ts = False
+                        _note_claude_meta(r)
+                        if r.get("sessionId"):
+                            _add_session_file(r.get("sessionId"), path)
+                        row = _usage.request_row(r) if has_usage else None
                         if row:
                             seen[_usage.request_key(r)] = row  # a streamed request's last line carries its final usage
                             where[_usage.request_key(r)], sess[_usage.request_key(r)] = r.get("cwd"), r.get("sessionId")
@@ -229,7 +282,26 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
             except OSError as e:
                 lost(e)
             live[path] = off
-    seen = _store_state(cache_path, cache, {"version": 9, "offsets": live}, seen, where, sess, missing, since, now)
+    cutoff = now - 2 * _usage.WEEK
+    kept_sids = set(sess.values())
+    sessions_meta = {
+        sid: v for sid, v in sessions_meta.items()
+        if sid in kept_sids or (v[2] is not None and v[2] >= cutoff) or (v[0] is not None and v[0] >= cutoff)
+    }
+    session_files = {
+        sid: [p for p in paths if not gone(p)]
+        for sid, paths in session_files.items()
+        if sid in sessions_meta
+    }
+    session_files = {sid: paths for sid, paths in session_files.items() if paths}
+    seen = _store_state(
+        cache_path, cache,
+        {"version": 10, "offsets": live, "sessions": sessions_meta, "sessionFiles": session_files},
+        seen, where, sess, missing, since, now,
+    )
+    if meta_out is not None:
+        meta_out["sessions"] = sessions_meta
+        meta_out["files"] = session_files
     if unread:
         print(f"dashboard_limit: {len(unread)} transcript path(s) could not be read, so requests and cost are unknown: {unread[0]}", file=sys.stderr)
         return None
@@ -590,22 +662,6 @@ def antigravity(cache_dir, now, *, binary=None):
     return _probes.ag_response(entry, now)
 
 
-def billing(cache_dir):
-    """("subscription" | "api", weekly limit in dollars or None), from billing.json beside the cache folder.
-
-    The file is {"billing": "api", "weeklyLimitUsd": 1000}. Anything else, or no file, is the subscription panel.
-    """
-    try:
-        with open(os.path.join(os.path.dirname(os.path.abspath(cache_dir)), "billing.json")) as f:
-            b = json.load(f)
-    except (OSError, ValueError):
-        return "subscription", None
-    if not isinstance(b, dict) or b.get("billing") != "api":
-        return "subscription", None
-    lim = b.get("weeklyLimitUsd")
-    return "api", lim if _usage._num(lim) and lim > 0 else None
-
-
 def codex_row(r, model, tier):
     """One Codex `token_usage_record` as a request_row-shaped row, or None when it cannot be used.
 
@@ -627,7 +683,7 @@ def codex_row(r, model, tier):
             None if inp is None else max(0, inp - (read or 0) - (write or 0)), write, 0, read, n(u, "output_tokens")]
 
 
-def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=None, places=None):
+def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=None, places=None, *, meta_out=None):
     """Each Codex response's row, in request_row's shape, from the session files since `since`.
 
     A `token_usage_record` holds one response's counts. Its input count includes the cached and
@@ -636,7 +692,8 @@ def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=Non
     fast mode), and a file that never logs one has no tier. Both are kept per file beside the byte offset, so a later call that starts past them still
     knows them, as is the working folder the file's `session_meta` names, which `roots` filters on as in
     requests(). The walk and the cache are requests()'s, with that state added. Every folder in
-    `sessions_dirs` is walked: a review session may run with its own CODEX_HOME.
+    `sessions_dirs` is walked: a review session may run with its own CODEX_HOME. A dict given as `meta_out`
+    receives `sessions` ({sid: [start, source, parent_id, cwd, last, thread_id]}) and `files` ({sid: path}).
 
     A file or folder that cannot be opened is appended to `missed`: what it spent is unknown, so the caller
     must not call the week complete. One that has gone since it was listed spent nothing unseen.
@@ -654,14 +711,38 @@ def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=Non
     sessions_dirs = [d for d in sessions_dirs if d and not absent(d)]
     if not sessions_dirs:
         return None
-    # Version 6 prices an untiered response as unknown; a version-5 cache priced it as
-    # standard and would never re-read it, so it is read again.
+    # Version 7 stores per-session metadata (start, source, parent_id, cwd, last, thread_id) and sessionFiles.
     reused, state = _load_state(cache_path, _valid_codex_cache, since, now)
     if reused:
+        if meta_out is not None:
+            cached = _load_cache(cache_path, _valid_codex_cache)
+            meta_out["sessions"] = cached.get("sessions", {})
+            meta_out["files"] = cached.get("sessionFiles", {})
         return picked(*state, since, now, roots, places)
     cache, seen, where, sess, missing = state
     files = cache.get("files", {})
+    sessions_meta = {k: list(v) for k, v in (cache.get("sessions") or {}).items() if isinstance(v, list) and len(v) == 6}
+    session_files = {k: v for k, v in (cache.get("sessionFiles") or {}).items() if isinstance(v, str)}
     live = {}
+
+    def _note_cx_meta(sid, path, start=None, source=None, parent_id=None, cwd=None, last=None, tid=None):
+        session_files[sid] = path
+        cur = sessions_meta.get(sid)
+        if cur is None:
+            sessions_meta[sid] = [start if start is not None else last, source, parent_id, cwd, last, tid]
+        else:
+            if start is not None and (cur[0] is None or start < cur[0]):
+                cur[0] = start
+            if source is not None and cur[1] is None:
+                cur[1] = source
+            if parent_id is not None and cur[2] is None:
+                cur[2] = parent_id
+            if cwd is not None and cur[3] is None:
+                cur[3] = cwd
+            if last is not None and (cur[4] is None or last > cur[4]):
+                cur[4] = last
+            if tid is not None and cur[5] is None:
+                cur[5] = tid
 
     def lost(e):  # requests()'s `missing`: kept across calls until a read clears it
         if not isinstance(e, FileNotFoundError):
@@ -676,6 +757,7 @@ def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=Non
             if not name.endswith(".jsonl"):
                 continue
             path = os.path.join(root, name)
+            sid = name[:-6]
             try:
                 st = os.stat(path)
                 if st.st_mtime < since:
@@ -693,6 +775,7 @@ def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=Non
             off, model, tier, cwd = files.get(path) or (0, None, None, None)
             if st.st_size < off:
                 off, model, tier, cwd = 0, None, None, None  # rewritten in place: response ids are keys, so a re-read never double counts
+            session_files[sid] = path
             with f:
                 f.seek(off)
                 for line in f:
@@ -708,108 +791,66 @@ def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=Non
                     if not isinstance(r, dict):
                         r = {"type": "token_usage_record"} if b'"token_usage_record"' in line else {}
                     p = r.get("payload") if isinstance(r.get("payload"), dict) else {}
+                    line_at = _usage.epoch(r.get("timestamp"))
                     s = p.get("thread_settings") if p.get("type") == "thread_settings_applied" else None
                     if r.get("type") == "session_meta":
                         cwd = p.get("cwd") if isinstance(p.get("cwd"), str) else cwd
+                        raw_src = p.get("source")
+                        parent_id = p.get("parent_thread_id") if isinstance(p.get("parent_thread_id"), str) and p.get("parent_thread_id") else None
+                        if isinstance(raw_src, str):
+                            src = raw_src
+                        elif isinstance(raw_src, dict) and "subagent" in raw_src:
+                            src = "subagent"
+                            sub = raw_src.get("subagent")
+                            ts_obj = sub.get("thread_spawn") if isinstance(sub, dict) else None
+                            if not parent_id and isinstance(ts_obj, dict) and isinstance(ts_obj.get("parent_thread_id"), str) and ts_obj["parent_thread_id"]:
+                                parent_id = ts_obj["parent_thread_id"]
+                        else:
+                            src = None
+                        meta_at = _usage.epoch(p.get("timestamp"))
+                        start_at = meta_at if meta_at is not None else line_at
+                        tid = p.get("id") if isinstance(p.get("id"), str) and p.get("id") else None
+                        _note_cx_meta(sid, path, start=start_at, source=src, parent_id=parent_id, cwd=cwd, last=line_at or start_at, tid=tid)
                     elif isinstance(s, dict):
                         # A change in the log wins from this line on; a line that names no tier leaves it as it was.
                         model = s.get("model") if isinstance(s.get("model"), str) else model
                         tier = s["service_tier"] if isinstance(s.get("service_tier"), str) else tier
+                        _note_cx_meta(sid, path, cwd=cwd, last=line_at)
                     elif r.get("type") == "turn_context" and isinstance(p.get("model"), str):
                         model = p["model"]
+                        _note_cx_meta(sid, path, cwd=cwd, last=line_at)
                     elif r.get("type") == "token_usage_record":
+                        _note_cx_meta(sid, path, cwd=cwd, last=line_at)
                         row = codex_row(r, model, tier)
                         if row:
                             rid = p["response_id"]
                             seen[rid] = row
-                            where[rid], sess[rid] = cwd, name[:-6]
+                            where[rid], sess[rid] = cwd, sid
                         else:
                             # Never dropped: a usage line this reader cannot use is spend of unknown size, kept as a
                             # request with no counts so the week reads it as unpriced. Keyed by where it sits in the file.
-                            at = _usage.epoch(r.get("timestamp"))
                             bad = f"unreadable:{path}:{off}"
-                            seen[bad] = [min(int(st.st_mtime), now) if at is None else at,
+                            seen[bad] = [min(int(st.st_mtime), now) if line_at is None else line_at,
                                          "unreadable Codex record", None, None, 0, None, None]
-                            where[bad], sess[bad] = cwd, name[:-6]
+                            where[bad], sess[bad] = cwd, sid
             missing.discard(path)
             live[path] = [off, model, tier, cwd]
-    seen = _store_state(cache_path, cache, {"version": 6, "files": live}, seen, where, sess, missing, since, now)
+    cutoff = now - 2 * _usage.WEEK
+    kept_sids = set(sess.values())
+    sessions_meta = {
+        sid: v for sid, v in sessions_meta.items()
+        if sid in kept_sids or (v[4] is not None and v[4] >= cutoff) or (v[0] is not None and v[0] >= cutoff)
+    }
+    session_files = {sid: p for sid, p in session_files.items() if sid in sessions_meta and not gone(p)}
+    seen = _store_state(
+        cache_path, cache,
+        {"version": 7, "files": live, "sessions": sessions_meta, "sessionFiles": session_files},
+        seen, where, sess, missing, since, now,
+    )
+    if meta_out is not None:
+        meta_out["sessions"] = sessions_meta
+        meta_out["files"] = session_files
     return picked(seen, where, sess, since, now, roots, places)
-
-
-def api_week(limit, rows, now, codex_rows=None, codex_partial=False, since=None):
-    """Dollars against the weekly limit for a machine that pays by API.
-
-    The week starts Monday 00:00 host-local. Spend is the PRICES table over this host's Claude and Codex
-    requests together; with no Codex session folder (codex_rows None) its share is not measured and the
-    total is Claude's alone. With no limit there is no goal or pace. `since` starts the window later than
-    Monday: build() passes midnight for the day's spend, so the day and the week are priced by one sum.
-    """
-    d = datetime.fromtimestamp(now)
-    mon = (d - timedelta(days=d.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
-    start, end = mon.timestamp() if since is None else since, (mon + timedelta(days=7)).timestamp()
-    out = {"limitUsd": limit, "spentUsd": None, "goalUsd": None, "underUsd": None, "paceSec": None,
-           "timeLeftSec": round(end - now), "windowStart": _usage.iso(start), "resetsAt": _usage.iso(end),
-           "requests": None, "unpricedRequests": None, "history": None,
-           "claudeUsd": None, "codexUsd": None, "estimatedUsd": None, "unpricedModels": None, "complete": False}
-    if rows is None and codex_rows is None:
-        return out
-    week = sorted(((r, cx) for rs, cx in ((rows or [], False), (codex_rows or [], True)) for r in rs if start <= r[0] <= now),
-                  key=lambda t: t[0][0])
-    costs = [(r, cx, _pricing.price(r)) for r, cx in week]
-    priced = [(r[0], c) for r, _, c in costs if c is not None]
-    # Complete means the total can be trusted as the whole spend: both providers read, every Codex session
-    # opened (codex_partial is codex_requests' missed list, non-empty), and nothing unpriced.
-    out.update(requests=len(week), unpricedRequests=len(week) - len(priced),
-               complete=rows is not None and codex_rows is not None and not codex_partial and len(week) == len(priced),
-               unpricedModels=sorted({x[1] for r, _, c in costs if c is None for x in [r] + r[7:]
-                                      if _pricing.canon(x[1]) not in _pricing.PRICES and _pricing.estimate(_pricing.canon(x[1])) is None}))
-    if week and not priced:
-        return out
-    spent, hist = 0.0, []
-    for at, c in priced:
-        spent += c
-        # One point per hour: the running total at that hour's last request.
-        if hist and int(hist[-1][0] // 3600) == int(at // 3600):
-            hist.pop()
-        hist.append((at, spent))
-
-    def share(read, cx):
-        # A provider not read, or with requests none of which price, has no dollar figure: $0 would claim one.
-        mine = [c for _, x, c in costs if x == cx]
-        return None if read is None or (mine and all(c is None for c in mine)) else sum(c for c in mine if c is not None)
-
-    out.update(spentUsd=spent, history=[{"at": _usage.iso(a), "usd": u} for a, u in hist + [(now, spent)]],
-               claudeUsd=share(rows, False), codexUsd=share(codex_rows, True),
-               estimatedUsd=sum(c for r, _, c in costs if c is not None and _pricing.estimated(r)))
-    if limit is not None:
-        goal = limit * (now - start) / (end - start)
-        out.update(goalUsd=round(goal, 2), underUsd=round(goal - spent, 2), paceSec=round((goal - spent) / limit * (end - start)))
-    return out
-
-
-def model_calls(rows):
-    """Each request row and the advisor calls inside it (request_row), as rows of their own."""
-    return [x for r in rows for x in [r] + r[7:]]
-
-
-def cache_day(rows, now):
-    """The last 24 h's requests (advisor calls too) whose input, cache write and cache read counts are all known."""
-    return [r for r in model_calls(rows) if r[0] >= now - 86400 and None not in (r[2], r[3], r[4], r[5])]
-
-
-def cache_write_pct(rows, now):
-    """Share of the last 24 h's input tokens (new + cache write + cache read) written to cache, in percent.
-
-    A request with any of those four counts unknown is left out of both sides,
-    never read as 0; with no fully known request in the day the share is None.
-    """
-    if rows is None:
-        return None
-    day = cache_day(rows, now)
-    writes = sum(r[3] + r[4] for r in day)
-    total = writes + sum(r[2] + r[5] for r in day)
-    return writes * 100 / total if total > 0 else None
 
 
 # An issue's card ends in its issue number, a main-red fix card (which has no issue) in -0.

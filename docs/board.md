@@ -4459,7 +4459,12 @@ The Board reads Foreman and lane sessions on this machine. It gets the other ses
 project's snapshot on the build machine. If a snapshot lacks these costs, the Board shows a warning.
 The token counts include cache writes and exclude cache reads. The Board reads Claude, Codex, Antigravity and OpenCode logs for
 current and former Foreman sessions and lane work folders, including the Foreman's own Codex folder.
-A Foreman of a group counts once for the first project of its group. Card worktrees stay out of outside rows, and CLI runs outside Conveyor stay out.
+It also counts non-interactive Codex, Claude, Antigravity and OpenCode runs that a Foreman or a lane starts from a shell command, in any folder, including child sessions of those runs.
+A run matches when it starts during the command or within 60 seconds after the command ends. A background command ends when its task ends, and a command with no end yet stays open while its session lives.
+The command must name the CLI, or for Codex and Claude the run can work inside the Foreman's checkout or the lane's worktree.
+When two starters match, the one whose checkout or worktree holds the run's folder wins; else the one whose command started last wins.
+Each run counts once. Calls recorded in Conveyor's own spend files stay out here.
+A Foreman of a group counts once for the first project of its group. Card worktrees stay out of outside rows, and CLI runs started by hand outside those commands stay out.
 An Antigravity call with no model takes the model of the call before it in that session.
 If you set a price for the model of an OpenCode call, or mark the model as another one, the call uses that price from then on. Other OpenCode calls use their reported cost when it is positive. They use the price table when the cost is 0 or missing.
 If one call has no price, the row still shows the sum of the priced calls beside a chip counting the calls with no price.

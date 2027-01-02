@@ -61,6 +61,9 @@ import dashboard_limit_outside as _outside
 import dashboard_limit_pricing as _pricing
 import dashboard_limit_probes as _probes
 import dashboard_limit_requests as _requests
+import dashboard_limit_rollups as _rollups
+import dashboard_limit_starters as _starters
+import dashboard_limit_starters_readers as _starters_readers
 import dashboard_limit_usage as _usage
 from dashboard_limit_outside import (  # noqa: F401
     antigravity_lane_requests,
@@ -179,7 +182,7 @@ from dashboard_limit_usage import (  # noqa: F401
 _LIVE = {"_BUILD_CACHES": _requests}
 _OWNERS = {}
 _ns = globals()
-for _mod in (_usage, _pricing, _probes, _requests, _outside):
+for _mod in (_usage, _pricing, _probes, _rollups, _requests, _starters_readers, _starters, _outside):
     for _name, _val in vars(_mod).items():
         if _name.startswith("__"):
             continue
@@ -250,31 +253,66 @@ def build_host_cost(state, now, since=None):
 def _outside_read(host, checkout, cache_dir, projects, codex_dirs, since, now):
     """This machine's sessions from `since` on, as outside_totals() finds the Foreman's and the lanes' among them: Claude
     Code's (rows, places), Codex's (cx, cx_places), those of each Foreman with Codex folders of its own (fm, by state
-    folder: holders) and the Antigravity and OpenCode lanes' (lanes). lost_cx, fm_lost, lane_missed, main_lost: what did not read."""
+    folder: holders), the starter command windows, and the Antigravity and OpenCode sessions (lanes, extra_fm).
+    lost_cx, fm_lost, fm_missed, lane_missed, main_lost: what did not read."""
     engine = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
     if engine not in sys.path:
         sys.path.insert(0, engine)
-    got = types.SimpleNamespace(places=[], cx_places=[], lost_cx=[], fm={}, fm_lost=[], lanes=[], lane_missed=[])
-    got.rows = _requests.requests(projects, os.path.join(cache_dir, "limit-requests.json"), since, now, places=got.places)
-    got.cx = _requests.codex_requests(codex_dirs, os.path.join(cache_dir, "codex-requests.json"), since, now, got.lost_cx, places=got.cx_places)
+    got = types.SimpleNamespace(
+        places=[], cx_places=[], lost_cx=[], fm={}, fm_lost=[], fm_missed=[],
+        lanes=[], extra_fm=[], lane_missed=[], claude_meta={}, codex_meta={},
+        starters=[], excluded_sids=set(),
+    )
+    cl_meta, cx_meta = {}, {}
+    got.rows = _requests.requests(projects, os.path.join(cache_dir, "limit-requests.json"), since, now, places=got.places, meta_out=cl_meta)
+    got.cx = _requests.codex_requests(codex_dirs, os.path.join(cache_dir, "codex-requests.json"), since, now, got.lost_cx, places=got.cx_places, meta_out=cx_meta)
+    got.claude_meta = cl_meta.get("sessions", {})
+    got.codex_meta = cx_meta.get("sessions", {})
     got.holders = _usage.foreman_holder_map(host, checkout)
+    fm_repos = _usage.foreman_session_repos(host, checkout, history=True)
+    fm_roots = _starters.foreman_roots(host, checkout, got.holders)
+    fm_live = _starters.foreman_live_sessions(got.holders)
+    got.excluded_sids, starter_excluded = _starters.spend_exclusions(got.holders, lost_states=got.fm_lost, cache_dir=cache_dir)
+    fm_codex_files = {}
     codex_real = {os.path.realpath(d) for d in codex_dirs}
     for state in sorted(got.holders):
         pdir = os.path.join(state, "foreman/clients/codex/.codex/sessions")
         if os.path.realpath(pdir) in codex_real:
             continue
-        p_lost = []
+        p_lost, p_meta = [], {}
         key = hashlib.sha256(os.path.realpath(state).encode()).hexdigest()[:8]
-        p_rows = _requests.codex_requests([pdir], os.path.join(cache_dir, f"foreman-requests-{key}.json"), since, now, p_lost)
+        p_rows = _requests.codex_requests([pdir], os.path.join(cache_dir, f"foreman-requests-{key}.json"), since, now, p_lost, meta_out=p_meta)
         if p_lost:
             got.fm_lost.append(state)
         if p_rows:
             got.fm[state] = p_rows
+        p_sessions = p_meta.get("sessions") or {}
+        p_items = sorted(
+            (sid, path, p_sessions[sid][5] if isinstance(p_sessions.get(sid), (list, tuple)) and len(p_sessions[sid]) >= 6 else None)
+            for sid, path in (p_meta.get("files") or {}).items()
+        )
+        if p_items:
+            fm_codex_files[state] = p_items
     lmap = _outside._lane_map(host)
-    if lmap:
-        home = os.path.expanduser("~")
-        got.lanes.extend(_outside.antigravity_lane_requests(home, cache_dir, since, now, lmap, missed=got.lane_missed))
-        got.lanes.extend(_outside.opencode_lane_requests(home, cache_dir, since, now, lmap, missed=got.lane_missed))
+    home = os.path.expanduser("~")
+    got.starters = _starters.collect_starter_windows(
+        home, cache_dir, now, got.holders, fm_repos, fm_roots, fm_live, lmap,
+        got.claude_meta, cl_meta.get("files", {}), got.codex_meta, cx_meta.get("files", {}),
+        fm_codex_files=fm_codex_files, excluded_sids=starter_excluded,
+        fm_lost_states=got.fm_lost, fm_missed=got.fm_missed, lane_missed=got.lane_missed,
+        agy_folders_fn=_outside.antigravity_folders, db_sig_fn=_outside._db_sig,
+    )
+    if lmap or fm_repos or got.starters:
+        got.lanes.extend(_outside.antigravity_lane_requests(
+            home, cache_dir, since, now, lmap, missed=got.lane_missed,
+            starters=got.starters, fm_repos=fm_repos, excluded_sids=got.excluded_sids,
+            fm_out=got.extra_fm, fm_missed=got.fm_missed,
+        ))
+        got.lanes.extend(_outside.opencode_lane_requests(
+            home, cache_dir, since, now, lmap, missed=got.lane_missed,
+            starters=got.starters, fm_repos=fm_repos, excluded_sids=got.excluded_sids,
+            fm_out=got.extra_fm, fm_missed=got.fm_missed,
+        ))
     got.main_lost = bool(got.lost_cx) or (got.rows is None and not _requests.gone(projects))
     return got
 
@@ -290,11 +328,13 @@ def outside_models(host_path, checkout, cache_dir, projects, sessions, now):
     since, models = _outside.week_start(now), {}
     with _requests.request_cache_scope():
         got = _outside_read(host, checkout, cache_dir, projects, _requests.codex_sources(sessions), since, now)
-    lost = [str(x) for x in (*got.lost_cx, *got.fm_lost, *(m[0] for m in got.lane_missed))] or ([projects] if got.main_lost else [])
+    lost = [str(x) for x in (*got.lost_cx, *got.fm_lost, *(m[0] for m in got.fm_missed), *(m[0] for m in got.lane_missed))] or ([projects] if got.main_lost else [])
     if lost:
         print(f"the models in these sessions are not known, as they did not read: {', '.join(lost)}", file=sys.stderr)
-    _outside.outside_totals(((got.rows, got.places), (got.cx, got.cx_places)), host, checkout, since, since, now,
-                            got.holders, got.fm, extra_lanes=got.lanes, models_out=models)
+    _outside.outside_totals(((got.rows, got.places, "claude"), (got.cx, got.cx_places, "codex")), host, checkout, since, since, now,
+                            got.holders, got.fm, extra_lanes=got.lanes, extra_fm=got.extra_fm, models_out=models,
+                            session_meta={"claude": got.claude_meta, "codex": got.codex_meta},
+                            starter_windows=got.starters, excluded_sids=got.excluded_sids)
     return models
 
 
@@ -451,11 +491,13 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
     out["machineToday"] = {k: machine[k] for k in ("spentUsd", "requests", "complete")}
     out_limit, out_models = {}, {}
     out_today, out_week, out_by_repo = _outside.outside_totals(
-        ((rows, places), (cx, cx_places)), host, checkout, midnight, wk_start, now,
-        got.holders, got.fm, extra_lanes=got.lanes, lane_missed=got.lane_missed,
-        fm_lost_states=got.fm_lost, main_lost=got.main_lost,
-        limit_out=out_limit, include_fm_ledgers=bool(_lc.is_remote_host(host)),
+        ((rows, places, "claude"), (cx, cx_places, "codex")), host, checkout, midnight, wk_start, now,
+        got.holders, got.fm, extra_lanes=got.lanes, extra_fm=got.extra_fm,
+        lane_missed=got.lane_missed, fm_lost_states=got.fm_lost, fm_missed=got.fm_missed,
+        main_lost=got.main_lost, limit_out=out_limit, include_fm_ledgers=bool(_lc.is_remote_host(host)),
         models_out=out_models, project_prices=own,
+        session_meta={"claude": got.claude_meta, "codex": got.codex_meta},
+        starter_windows=got.starters, excluded_sids=got.excluded_sids,
     )
     out["outside"] = out_today
     out["outsideWeek"] = out_week
