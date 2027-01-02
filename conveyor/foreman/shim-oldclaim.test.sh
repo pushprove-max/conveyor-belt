@@ -130,7 +130,42 @@ t_newhook() {
   ) || exit 1
 }
 
-cases=(oldclaim hookclaim claimrace newhook)
+# A following project whose taken commit is not installed runs logged() in the foreground. Bug it
+# catches: a take killed by a hook timeout leaves conveyor-engine.log.out.* in .git forever because nothing sweeps
+# stale output files before mktemp. Covers stale (>24h), recent (<24h), unrelated sibling, and normal log recording.
+t_logoutsweep() {
+  CASE=logoutsweep T=$B/logoutsweep
+  local M=$T/main p=$T/plugin o=$T/data/conveyor/versions/$OLD log=$T/main/.git/conveyor-engine.log now stale recent left
+  ( export XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state HOME=$T/home CONVEYOR_TEST_SHM=$T/shm CLAUDE_PROJECT_DIR=$M TMPDIR=$T/tmp
+    mkdir -p "$HOME" "$T/shm" "$T/tmp" "$p/conveyor/lib" "$M/.conveyor" && git init -q "$M" \
+      && cp "$ROOT/shim.sh" "$p/shim.sh" && cp "$ROOT/conveyor/lib/nofsmonitor.sh" "$ROOT/conveyor/lib/pluginpin.sh" "$p/conveyor/lib/" \
+      && printf '{"plugin":{"follow":"main"}}\n' > "$M/.conveyor/project.json" \
+      && jq -n --arg c "$OLD" '{commit: $c}' > "$M/.git/conveyor-engine.json" \
+      && printf '#!/usr/bin/env bash\n[ ! -e %q ] && echo swept > %q || echo present > %q\nmkdir -p %q\nprintf "#!/usr/bin/env bash\\n" > %q && chmod +x %q\necho "take-output-ok $*"\n' \
+        "$log.out.stale1" "$T/during" "$T/during" "$o/conveyor" "$o/conveyor/probe.sh" "$o/conveyor/probe.sh" > "$p/conveyor/conveyor.sh" \
+      && chmod +x "$p/conveyor/conveyor.sh" \
+      || fail "the fixture was not made"
+    now=${EPOCHSECONDS:-$(date +%s)}
+    TZ=UTC printf -v stale '%(%Y%m%d%H%M.%S)T' "$((now - 90000))"
+    TZ=UTC printf -v recent '%(%Y%m%d%H%M.%S)T' "$((now - 82800))"
+    printf 'old\n' > "$log.out.stale1" && TZ=UTC touch -t "$stale" "$log.out.stale1" \
+      && printf 'live\n' > "$log.out.recent" && TZ=UTC touch -t "$recent" "$log.out.recent" \
+      && printf 'keep\n' > "$log.keep" && TZ=UTC touch -t "$stale" "$log.keep" \
+      || fail "the output fixtures were not made"
+    echo '{}' | CONVEYOR_HOOK=1 bash "$p/shim.sh" conveyor/probe.sh 2>/dev/null \
+      || fail "the foreground take through the shim failed"
+    [ ! -e "$log.out.stale1" ] || fail "stale output file conveyor-engine.log.out.stale1 was not removed"
+    [ "$(cat "$T/during" 2>/dev/null)" = swept ] || fail "stale output file was not swept before the take ran"
+    [ -f "$log.out.recent" ] || fail "recent output file conveyor-engine.log.out.recent was removed"
+    [ -f "$log.keep" ] || fail "unrelated file conveyor-engine.log.keep was removed"
+    left=$(find "$M/.git" -maxdepth 1 -type f -name 'conveyor-engine.log.out.*' ! -name 'conveyor-engine.log.out.recent')
+    [ -z "$left" ] || fail "unexpected output file left behind: $left"
+    jq -e '.exit == 0 and (.output | contains("take-output-ok take wait"))' "$log" > /dev/null 2>&1 \
+      || fail "engine log did not record normal take exit and output: $(cat "$log" 2>/dev/null)"
+  ) || exit 1
+}
+
+cases=(oldclaim hookclaim claimrace newhook logoutsweep)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
