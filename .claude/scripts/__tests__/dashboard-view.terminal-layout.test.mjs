@@ -1161,6 +1161,93 @@ test('terminal.html and terminal.css cover narrow phone header, tab bridge, ligh
   assert.match(headerInner, /^\s*<a\s+class="skip"\s+href="#panes">/);
   assert.match(html, /<main[^>]*id="panes"[^>]*tabindex="-1"/);
   assert.match(html, /<button[^>]*id="btn-rail"[^>]*aria-label="[^"]+"/);
+  // Bug it catches (#4960): #btn-rail used the ◧ glyph with a duplicate title and sat outside .tbar-right rules,
+  // so it rendered as a tiny square, hid its icon on phones, or lost the open blue look at >= 600px.
+  const dom = new JSDOM(html);
+  try {
+    const { document: doc, getComputedStyle } = dom.window;
+    const rail = doc.getElementById('btn-rail');
+    const find = doc.getElementById('btn-find');
+    const pulse = doc.getElementById('btn-pulse');
+    const railIcon = rail.querySelector('svg.tool-icon');
+    const findIcon = find.querySelector('svg.tool-icon');
+    assert.equal(rail.hasAttribute('title'), false);
+    assert.equal(rail.getAttribute('aria-label'), 'Toggle session rail');
+    assert.equal(rail.textContent.trim(), '');
+    assert.ok(railIcon);
+    assert.equal(railIcon.getAttribute('viewBox'), '0 0 24 24');
+    assert.equal(railIcon.getAttribute('aria-hidden'), 'true');
+    assert.ok(railIcon.querySelector('path[d="M3.5 5h17v14h-17zM9 5v14"]'));
+    assert.ok(railIcon.querySelector('[fill="currentColor"][fill-opacity]'));
+    const style = doc.createElement('style');
+    doc.head.append(style);
+    const props = ['width', 'height', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke', 'fill'];
+    rail.classList.remove('on');
+    pulse.setAttribute('aria-expanded', 'true');
+    for (const width of [1440, 1024, 669, 600]) {
+      style.textContent = cssAt(width, sheet);
+      const rs = getComputedStyle(railIcon);
+      const fs = getComputedStyle(findIcon);
+      assert.equal(rs.display, 'block', `rail icon visible at ${width}px`);
+      for (const p of props) assert.equal(rs.getPropertyValue(p), fs.getPropertyValue(p), `${p} at ${width}px`);
+      assert.equal(getComputedStyle(rail).width, getComputedStyle(find).width, `button width at ${width}px`);
+      assert.equal(getComputedStyle(rail).height, getComputedStyle(find).height, `button height at ${width}px`);
+      rail.setAttribute('aria-expanded', 'true');
+      const rOpen = getComputedStyle(rail);
+      const pOpen = getComputedStyle(pulse);
+      const openColor = rOpen.color;
+      assert.equal(openColor, pOpen.color, `open color at ${width}px`);
+      assert.equal(rOpen.backgroundColor, pOpen.backgroundColor, `open background at ${width}px`);
+      assert.equal(rOpen.borderTopColor, pOpen.borderTopColor, `open border at ${width}px`);
+      rail.setAttribute('aria-expanded', 'false');
+      const rClosed = getComputedStyle(rail);
+      const fClosed = getComputedStyle(find);
+      assert.equal(rClosed.color, fClosed.color, `closed color at ${width}px`);
+      assert.equal(rClosed.backgroundColor, fClosed.backgroundColor, `closed background at ${width}px`);
+      assert.equal(rClosed.borderTopColor, fClosed.borderTopColor, `closed border at ${width}px`);
+      assert.notEqual(openColor, rClosed.color, `open differs from closed at ${width}px`);
+    }
+    style.textContent = cssAt(669, sheet.replaceAll('(pointer: coarse)', '(min-width: 0px)'));
+    assert.equal(getComputedStyle(railIcon).width, '21px');
+    assert.equal(getComputedStyle(rail).width, '44px');
+    assert.equal(getComputedStyle(rail).height, '44px');
+    // E1: at 600 px on touch screens, #btn-split and #btn-browser stay hidden so an unlocked Chat session fits on one row.
+    const browserSheet = read('terminal-browser.css');
+    style.textContent = cssAt(600, `${sheet}\n${browserSheet}`.replaceAll('(pointer: coarse)', '(min-width: 0px)'));
+    const rightGroup = doc.querySelector('.tbar-right');
+    doc.getElementById('view-toggle').hidden = false;
+    doc.getElementById('btn-browser').hidden = false;
+    doc.getElementById('btn-popout').hidden = false;
+    assert.equal(getComputedStyle(doc.getElementById('btn-split')).display, 'none');
+    assert.equal(getComputedStyle(doc.getElementById('btn-browser')).display, 'none');
+    assert.notEqual(getComputedStyle(doc.getElementById('btn-upload')).display, 'none');
+    const visibleRight = [...rightGroup.querySelectorAll(':scope > .tbtn, :scope > details > summary, #view-toggle > [data-view-mode]')]
+      .filter((el) => getComputedStyle(el).display !== 'none');
+    assert.equal(visibleRight.length, 11);
+    const rightWidth = visibleRight.reduce((sum, el) => sum + parseFloat(getComputedStyle(el).width), 0)
+      + 4 + parseFloat(getComputedStyle(pulse).marginLeft || '0');
+    assert.ok(18 + 5 + parseFloat(getComputedStyle(rail).width) + rightWidth <= 600 - 12, `600px row overflows: ${rightWidth}`);
+    // E2: at 390 px portrait touch (min-height: 500px), #btn-rail is 44 px with a 21 px icon; short landscape keeps 30 px / 18 px.
+    style.textContent = cssAt(390, sheet.replaceAll('(pointer: coarse)', '(min-width: 0px)').replaceAll('(min-height: 500px)', '(min-width: 0px)'));
+    assert.equal(getComputedStyle(railIcon).display, 'block');
+    assert.equal(getComputedStyle(railIcon).width, '21px');
+    assert.equal(getComputedStyle(rail).width, '44px');
+    assert.equal(getComputedStyle(rail).height, '44px');
+    assert.equal(getComputedStyle(findIcon).display, 'none');
+    style.textContent = cssAt(390, sheet.replaceAll('(pointer: coarse)', '(min-width: 0px)').replaceAll('(max-height: 499px)', '(min-width: 0px)'));
+    assert.equal(getComputedStyle(railIcon).width, '18px');
+    assert.equal(getComputedStyle(rail).height, '30px');
+    // E3: at 500 px desktop (hover: hover), #btn-rail keeps its ::after tooltip on both hover and keyboard focus.
+    const hover500 = cssAt(500, sheet.replaceAll('(hover: hover)', '(min-width: 0px)'));
+    style.textContent = hover500;
+    assert.equal(getComputedStyle(rail).position, 'relative');
+    assert.match(hover500, /\.btn-rail:focus-visible::after\s*\{\s*content:\s*attr\(aria-label\);/);
+    assert.match(hover500, /\.btn-rail:hover::after\s*\{\s*content:\s*attr\(aria-label\);/);
+    assert.match(hover500, /#btn-rail::after\s*\{\s*left:\s*0;\s*transform:\s*none;/);
+    assert.match(hover500, /:is\(\.btn-rail,\s*\.tbar-right\s*:is\(\.tbtn,\s*\[data-view-mode\]\)\)::after\s*\{[^}]*position:\s*absolute;/);
+  } finally {
+    dom.window.close();
+  }
   assert.match(html, /<div[^>]*id="tab-list"[^>]*role="tablist"/);
   assert.match(html, /<summary[^>]*id="sendkey-summary"[^>]*aria-controls="sendkey-list"[^>]*aria-expanded="false"/);
   for (const id of ['sbar-session', 'sbar-state', 'sbar-lock']) {

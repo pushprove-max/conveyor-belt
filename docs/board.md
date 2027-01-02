@@ -829,7 +829,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   in your browser. Select **Zoom** on either pane header to expand that pane without leaving Split, and **Restore** to
   show both panes again. The pane **⋯** menu has **Rename session…**, **Continue in…**, **Clear context…**,
   **Replace session…** and **Remove from split**. The last two leave the former session running.
-  Entering **Split** collapses the session rail, and **◧** toggles it open again without
+  Entering **Split** collapses the session rail, and the session rail button toggles it open again without
   closing **Split**. When **Pulse** is open on a desktop, the panes and **History** use the width that remains. If
   either side-by-side pane would be narrower than 360 pixels, the panes stack until you close **Pulse** or widen the
   space, and then your split direction and ratio return.
@@ -842,8 +842,8 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   In phone view on touch screens 600 to 800 pixels wide, **Upload**, **History**, **Send key** and **Pop out ↗**
   move into **More ▾** while the **Needs you** badge shows. They return to the bar when the badge goes away.
   To see a tool's name, move the mouse over it or use the Tab key to focus it.
-  On phones, top-bar buttons are 32 pixels high (30 pixels in a 32-pixel bar under 500 pixels high) and menu
-  rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
+  On phones, top-bar buttons are 32 pixels high (the session rail button is 44 pixels on screens 500 pixels high or
+  taller; all are 30 pixels in a 32-pixel bar under 500 pixels high) and menu rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
   **Pulse**, **Send key** and **Pop out ↗** into **More ▾** so the controls stay on one row. In the same width range, the bottom
   status row hides the lock state (such as `Board session`), truncates long session names with an ellipsis, and keeps
   the connection state and **End** visible. Tap **^C** to send `0x03` directly,
@@ -885,7 +885,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   the kind of terminal, the CLI, the state and the position in the list. An amber count shows how many other
   terminals need input. The arrows and desktop tabs follow the project order in the list.
   Tap **‹** or **›** to move between terminals, or **+** to start one.
-  Tap **◧** to open the side panel from the left. Tap the switcher to open the same list from the bottom. Tap a row to switch
+  Tap the session rail button to open the side panel from the left. Tap the switcher to open the same list from the bottom. Tap a row to switch
   without opening the keyboard. Tap **×** or outside the list, or press Escape, to close it.
 - On a phone or desktop, drag the grip on the left of a terminal to move it within its project. Drag the grip
   beside a project name to move the whole project. You can also focus a grip and press ↑ or ↓.
