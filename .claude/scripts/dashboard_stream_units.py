@@ -6,7 +6,8 @@
 # lines, by id, who and time; `open` to the two lists Pulse reads; `control` to its order, the pins that put the
 # follow-up cards to build next in pick order, and its mode, which gives the pane's Actions tab Pause, Resume and Stop
 # now. Of `fullTest` it keeps command and running for Push landed and Run full test suite. Only when runs is an array
-# does it send runs as [] to signal that the engine writes suiteStarted (hooks/sources.ts suiteStarts).
+# does it send runs to signal that the engine writes suiteStarted (hooks/sources.ts suiteStarts), keeping only
+# {kind, started, sha, time} for release entries (for fullTestSuiteEnd on older SSH hosts without suiteEnded) and [] otherwise.
 # It cuts `release` to its tag, for
 # Release without tests, and drafts, the release notes drafts that give it Release notes <version>; `recordsNow` to its building and waitingCount, the
 # loop's counts now that Pulse gives while the snapshot is behind (the snapshot carries recordsNow then); `testMap` to the test map's
@@ -54,7 +55,12 @@ def units_snap(snap):
         if isinstance(snap.get(part), dict):
             out[part] = {k: snap[part][k] for k in keys if k in snap[part]}
     if isinstance(out.get('fullTest'), dict) and isinstance(snap['fullTest'].get('runs'), list):
-        out['fullTest']['runs'] = []
+        out['fullTest']['runs'] = [
+            {k: x[k] for k in ('kind', 'started', 'sha', 'time')}
+            for x in snap['fullTest']['runs']
+            if isinstance(x, dict) and x.get('kind') == 'release'
+            and all(isinstance(x.get(k), str) and x[k] for k in ('started', 'sha', 'time'))
+        ]
     if isinstance(snap.get('recordsNow'), dict):
         out['recordsNow'] = {k: snap['recordsNow'].get(k) for k in ('building', 'waitingCount')}
     if isinstance(snap.get('metrics'), dict):

@@ -95,7 +95,7 @@ same '--from with no action is refused, and nothing is asked' \
 # reads, were kept too; the card the open one carried from a closed one (old1, pr 9) stays.
 printf '%s\n' '#!/usr/bin/env bash' \
   '[ "$1 $2" = "snapshot --live" ] || exit 1' \
-  "jq -cn '{metrics: {steps: [{issue: 7}], cards: [1]}, health: {landingPr: {number: 12, merged: null, carried: [\"old1\"]}}, fullTest: {command: true, running: null, runs: [{failed: [1]}], other: 1}, pushedCards: ([range(130) | {card: \"c\(.)\", issue: ., pr: 12, landed: {line: (\"x\" * 35000)}}] + [range(99) | {card: \"u\(.)\", pr: 11}] + [{card: \"old1\", pr: 9}])}'" \
+  "jq -cn '{metrics: {steps: [{issue: 7}], cards: [1]}, health: {landingPr: {number: 12, merged: null, carried: [\"old1\"]}}, fullTest: {command: true, running: null, runs: [{failed: [1]}, {kind: \"full\", started: \"2026-01-01T00:00:00Z\", sha: \"bbb\", time: \"2026-01-01T00:05:00Z\", red: [\"x\"]}, {kind: \"release\", started: \"2026-01-01T00:00:00Z\", sha: \"\", time: \"2026-01-01T00:05:00Z\"}, {kind: \"release\", started: \"2026-01-01T00:00:00Z\", sha: \"aaa\", time: \"2026-01-01T00:05:00Z\", state: \"passed\", failed: 1, red: [\"y\"]}], other: 1}, pushedCards: ([range(130) | {card: \"c\(.)\", issue: ., pr: 12, landed: {line: (\"x\" * 35000)}}] + [range(99) | {card: \"u\(.)\", pr: 11}] + [{card: \"old1\", pr: 9}])}'" \
   > "$M/clone/conveyor/conveyor.sh"
 fetched() { # <checkout>: the whole fetch there, with no live feed
   (cd "$1" && HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.cache XDG_DATA_HOME=$DATA PATH=$M/bin:$PATH bash "$FETCH" 2>/dev/null)
@@ -119,8 +119,9 @@ same 'a fetch with no live feed: pushedCards keeps the open pull request rows, c
   "$(jq -r '[(.pushedCards | length), .pushedCards[0].card, .pushedCards[0].pr, .pushedCards[0].landed, .pushedCards[0].issue, .pushedCards[-1].card] | map(tostring) | join(" ")' <<<"$snap" 2>&1) $([ "${#snap}" -lt 65536 ] && echo small || echo "big: ${#snap} bytes")" pushed-cards-cut
 # Bug it catches: fullTest was cut to command and running, so Pulse took every engine for one that writes no
 # suiteStarted (hooks/sources.ts suiteStarts), and Actions showed a release stopped before its tests started in place
-# of the older full test result.
-same 'a fetch with no live feed keeps the runs marker without the failed files' '{"command":true,"running":null,"runs":[]}' "$(jq -c '.fullTest' <<<"$snap" 2>&1)" full-test-runs-cut
+# of the older full test result. Bug it also catches (E22): emptying fullTest.runs dropped release suite end times, so
+# an older SSH host's passing suite stayed visible past 600s during release.after and restarted its 10m window on end.
+same 'a fetch with no live feed keeps release run end times without failed files' '{"command":true,"running":null,"runs":[{"kind":"release","started":"2026-01-01T00:00:00Z","sha":"aaa","time":"2026-01-01T00:05:00Z"}]}' "$(jq -c '.fullTest' <<<"$snap" 2>&1)" full-test-runs-cut
 # Map mode (hooks/units.tsx mapOfOwn) in a checkout named as the record bakery, served over ssh by lab, with lab's feed
 # down. Bug it catches: the maprec and maphost lines came before the map read over ssh, so a read that gave no map
 # printed them alone, and Pulse dropped the older fetch's map. A read that gives the map still prints all three.
