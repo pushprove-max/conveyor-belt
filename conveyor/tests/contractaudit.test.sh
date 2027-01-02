@@ -79,7 +79,7 @@ EOF
 # fields, wrong batch priority order, or broken dismiss/restore/rescan/verify lifecycle.
 t_contractlifecycle() {
   contract_seed
-  local ta=$ST/testactions store=$ST/testactions/contracts/findings.json facts flag_id flag_psym flag_csym env_id skip_id id out card sha prompt
+  local ta=$ST/testactions store=$ST/testactions/contracts/findings.json facts flag_id flag_psym flag_csym env_id skip_id id out card sha prompt bad_id=cli-flag-drift:0000000000000000
   facts=$(python3 "$SRC/tools/contractaudit.py" --repo "$R" --project "$(basename "$R")") || fail "contract pre-scan"
   flag_id=$(jq -er '.candidates[] | select(.detector=="cli-flag-drift").id' <<<"$facts") || fail "no cli-flag-drift: $facts"
   flag_psym=$(jq -er '.candidates[] | select(.detector=="cli-flag-drift").producer.symbol' <<<"$facts") || fail "no cli-flag-drift producer.symbol"
@@ -89,7 +89,8 @@ t_contractlifecycle() {
   : > "$STUB/ta-go"
   {
     # A contract finding without CONSUMER must be rejected by the parser gate.
-    contract_block "$flag_id" "CLI flag" "Breaks call" ALIGN-CONSUMER \
+    # Use an unused valid-format pairId so it does not collide with $flag_id as conflicting decisions.
+    contract_block "$bad_id" "CLI flag" "Breaks call" ALIGN-CONSUMER \
       "Fix unknown --verboz flag" "Consumer passes --verboz but producer expects --verbose" "CLI call exits with error" \
       tools/worker.py 4-4 "$flag_psym" 'p.add_argument("--verbose", action="store_true")' \
       tools/run_worker.py 4-4 "$flag_csym" '    subprocess.run([sys.executable, "tools/worker.py", "--verboz"])' \
@@ -112,7 +113,7 @@ t_contractlifecycle() {
   prompt=$(cat "$STUB"/ta-prompt.*)
   [[ $prompt == *PRODUCER:* && $prompt == *CONSUMER:* && $prompt == *"say what both sides of the contract do after the fix"* ]] \
     || fail "judge prompt missing span or the Done when guidance on both sides: $prompt"
-  jq -e 'any(.skipped[]; .line > 0 and (.why | contains("consumer, consumerQuote"))) and (.cards | length == 2)' "$ta/$id.json" >/dev/null \
+  jq -e --arg b "$bad_id" 'any(.skipped[]; .line > 0 and .about == $b and (.why | contains("consumer, consumerQuote"))) and (.cards | length == 2)' "$ta/$id.json" >/dev/null \
     || fail "missing CONSUMER gate did not reject finding: $(cat "$ta/$id.json")"
   jq -e --arg p "$skip_id" '.skippedLedger[$p].reason == "Legacy alias kept intentionally" and
     (.findings | length == 2) and
