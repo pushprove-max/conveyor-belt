@@ -88,7 +88,7 @@ test('verbs maps actions and retry flags to action-specific running and done lab
   assert.deepEqual(Array.from(V('order', ['1'])), ['Moving', 'Moved']);
   assert.deepEqual(Array.from(V('unpin', ['c1'])), ['Unpinning', 'Unpinned']);
   assert.deepEqual(Array.from(V('unlabel', ['1'])), ['Removing label', 'Removed']);
-  assert.deepEqual(Array.from(V('now', ['1'])), ['Starting', 'Started']);
+  assert.deepEqual(Array.from(V('now', ['1'])), ['Requesting', 'Accepted']);
   assert.deepEqual(Array.from(V('card', ['1', 'builder', 'm'])), ['Saving', 'Saved']);
   assert.deepEqual(Array.from(V('depends', ['1', 'add', '2'])), ['Adding', 'Added']);
   assert.deepEqual(Array.from(V('depends', ['1', 'remove', '2'])), ['Removing', 'Removed']);

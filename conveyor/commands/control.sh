@@ -74,7 +74,7 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | relnotes:*
   # shut, and takes no place (nowcards()).
   if [ "$tcact" = now ] && [ -n "${2:-}" ]; then
     . "$HERE/lib/testaction.sh" || exit 1
-    [[ ! ${2:-} =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] || . "$HERE/lib/testcardact.sh" || exit 1
+    [[ $2 != --batch && ! $2 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] || . "$HERE/lib/testcardact.sh" || exit 1
   fi
   # `release <issue>` of the umbrella of a split into cards releases its held parts (umbrellaparts(), control()).
   if [ "$tcact" = release ] && [ ${#tcids[@]} = 0 ]; then . "$HERE/lib/testaction.sh" && . "$HERE/lib/testcardact.sh" || exit 1; fi
@@ -115,7 +115,7 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | relnotes:*
   elif [ "$1" = pause ]; then ctllocked control "$@"
   else
     locked control "$@" || exit $?
-    if [ "$1" = now ] && [ -e "$CARDS/release/run.json" ]; then
+    if [ "$1" = now ] && [ "${2:-}" != --batch ] && [ -e "$CARDS/release/run.json" ]; then
       suite=$(jq -r 'select(.ended == null and .state == "running" and (.suiteStarted | type == "string")
         and .suiteResult != "passed" and .suiteResult != "failed") | [.pid, .version] | @tsv' "$CARDS/release/run.json") || exit 1
       if [ -n "$suite" ]; then

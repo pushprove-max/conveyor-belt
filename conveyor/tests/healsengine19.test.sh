@@ -56,6 +56,30 @@ t_h19nowshut() {
     || fail "control now 5 did not put #5 in now in place of the shut card id: $(cat "$ST/control.json")"
 }
 
+# A stale Queue selection must not repeat a pick, start a dependency or lose
+# the later local card when an earlier issue has disappeared.
+t_nowbatch() {
+  local id=c20261201T000001-t-0 out n
+  setup "$(jq -cs . <(for n in 4 5 7 8 10 11 12 13 14 15 16 17 18; do issue "$n" 2026-01-01 P2; done
+    issue 6 2026-01-01 P2 | jq '.body="Depends on: #5"'))"
+  mkdir -p "$ST/testactions"
+  jq -cn --arg id "$id" '{cards: [{$id, card: null, held: true, title: "batch", body: "", time: "2026-12-01T00:00:01Z", labels: []}]}' > "$ST/testactions/cards.json"
+  landed 7 | jq -c '.step="picked"' >> "$ST/cards.jsonl"
+  # A split since selection makes #4 ineligible. A failed receipt would offer Retry.
+  landed 4 | jq -c '.step="split" | .result="split" | .split={
+    mode:"on",hash:"h",size:{areas:1,chars:100,doneWhen:1,files:1},verdict:"split",why:"split into issues",filed:[18]
+  }' >> "$ST/cards.jsonl"
+  # Two places left. The last write must see both preceding writes and refuse #17.
+  ctlset '.held = [4] | .now = [8,10,11,12,13,14,15,16]'
+  out=$(loop control now --batch 8 6 7 9 4 5 "$id" 17) || fail "control now --batch failed: $out"
+  jq -e --arg id "$id" --slurpfile saved "$ST/control.json" '
+    (.results | map(.state)) == ["pending","skipped","picked","skipped","skipped","accepted","accepted","failed"]
+    and (.results[4].reason | contains("#4 is the umbrella")) and $saved[0].held == [4]
+    and (.results[-1].reason | contains("in now already"))
+    and .record.now == [8,10,11,12,13,14,15,16,5,$id] and .record.now == $saved[0].now' \
+    <<<"$out" >/dev/null || fail "wrong Start now receipts or queue: $out"
+}
+
 # Bug it catches: pickedput() took the picked issue out of now and left its key in nowAt, so `control` still showed
 # nowAt["5"] with no #5 in now. Here #5 is picked: it leaves now and nowAt, and #6 keeps both.
 t_h19pickednowat() {

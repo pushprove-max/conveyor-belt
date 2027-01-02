@@ -150,6 +150,7 @@ import dashboard_server_projects as _projects
 import dashboard_server_projects_address as _projects_address
 import dashboard_server_projects_pending as _projects_pending
 import dashboard_server_push as _push
+import dashboard_server_queue as _queue
 import dashboard_server_remote as _remote
 import dashboard_server_remote_install as _remote_install
 import dashboard_server_remote_pair as _remote_pair
@@ -189,7 +190,7 @@ import dashboard_server_webpush as _webpush
 # _handler imports dashboard_server_answer after _control/_feed initialize; importing it alphabetically above
 # hits a circular import on _control.PLUGIN_ROOT.
 _PARTS = (
-    _base, _feed, _control, _suite, _ghchecks, _push, _close, _notes, _patterns, _spine, _testsreset, _teststrim, _auth, _history, _bundle, _ssh,
+    _base, _feed, _control, _suite, _ghchecks, _queue, _push, _close, _notes, _patterns, _spine, _testsreset, _teststrim, _auth, _history, _bundle, _ssh,
     _remote, _remote_install, _remote_pair, _remote_peer, _pages, _plans_mockup, _plans, _projects_pending, _projects_address, _projects, _update, _tracker, _tracker_local, _term_grants, _term_policy, _term, _term_chat_media, _term_chat_norm, _term_chat, _term_chat_io, _term_foreman, _project_checkout, _term_lane, _term_create, _term_host, _term_image, _term_upload,
     _term_file, _term_plan, _term_frame, _term_prune, _term_state, _term_ws_attach, _term_ws_proto, _term_ws, _term_browser_ws, _clis, _webpush, _connectors_ws, _connectors_store, _connectors, _feedback, _handler._answer, _handler._users, _handler,
 )

@@ -73,7 +73,7 @@
       slot.setAttribute('role', 'status');
     } else if (info.state === 'filed') {
       li.classList.add('is-done');
-      slot.append(window.DASH_APP.chip(w?.doneChip || words.filed, 'ok'));
+      slot.append(window.DASH_APP.chip(info.doneChip || w?.doneChip || words.filed, 'ok'));
       const ref = info.ref || filedRef;
       if (ref) slot.append(linkForRef(ref, repoUrl, info.url));
     } else if (info.state === 'skipped') {

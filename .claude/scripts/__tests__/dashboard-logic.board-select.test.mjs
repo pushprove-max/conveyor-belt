@@ -189,7 +189,7 @@ test('run with ACT_FEEDBACK tracks live outcomes, decorates rows, keeps skip rea
     rows: (box, xs) => { barNodes = xs; }, say: (x) => said.push(x),
     depNumbers: (t) => (String(t).match(/\d+/g) || []).map(Number),
     depend: (x, op, ns, repo, opts) => queueSend('depends', String(x.issue), repo, opts),
-    send: (what, ids, cb, repo, undo, again, from, opts) => queueSend(what, ids[0], repo, opts),
+    send: (what, ids, cb, repo, undo, again, from, opts) => queueSend(what, ids.join(' '), repo, opts),
   };
   shared.pinIds = parts['board-followups'](shared).pinIds;
   let barNodes = [], clickFn = null;
@@ -205,29 +205,23 @@ test('run with ACT_FEEDBACK tracks live outcomes, decorates rows, keeps skip rea
   ['sample:1', 'sample:2', 'sample:3'].forEach(press);
   const nowRun = btnOf('sel-now').fn();
   await flush();
-  // While #1 is in flight: live states, decorated rows, and no .board-note progress line.
+  // Both eligible rows travel together. A skipped row never reaches the host.
   const mid = win.ACT_FEEDBACK.stateOf('board-sel:sample:now');
   assert.equal(mid.itemStates.get('sample:1').state, 'filing');
-  assert.equal(mid.itemStates.get('sample:3').state, 'waiting');
-  assert.equal(rowEls.get('sample:1').classList.contains('is-now'), true, 'in-flight row gets is-now');
-  assert.equal(rowEls.get('sample:3').classList.contains('is-wait'), true, 'waiting row gets is-wait');
-  assert.equal(said.length, 0, 'no interim .board-note progress while batch is running');
-  assert.equal(sent[0][3], true, 'send called with quiet: true');
-  // #1 succeeds -> #2 skips -> #3 enters flight.
-  pending.shift().resolve(true);
-  await flush(); await flush();
-  assert.equal(mid.itemStates.get('sample:1').state, 'filed');
-  assert.equal(mid.itemStates.get('sample:2').state, 'skipped');
   assert.equal(mid.itemStates.get('sample:3').state, 'filing');
-  assert.equal(rowEls.get('sample:1').classList.contains('is-done'), true);
-  assert.equal(rowEls.get('sample:2').classList.contains('is-wait'), true);
+  assert.equal(rowEls.get('sample:1').classList.contains('is-now'), true, 'in-flight row gets is-now');
   assert.equal(rowEls.get('sample:3').classList.contains('is-now'), true);
-  assert.equal(said.length, 0, 'still no interim .board-note progress between items');
-  // #3 refuses via onRefuse.
-  const p3 = pending.shift();
-  p3.opts.onRefuse('blocked on lock');
-  p3.resolve(false);
+  assert.equal(said.length, 0, 'no interim .board-note progress while batch is running');
+  assert.deepEqual(sent, [['now', '--batch 1 3', 'sample', true]]);
+  assert.equal(mid.itemStates.get('sample:2').state, 'skipped');
+  assert.equal(rowEls.get('sample:2').classList.contains('is-wait'), true);
+  const batch = pending.shift();
+  batch.opts.batchRecord(JSON.stringify({ record: { mode: 'run', now: [1] }, results: [
+    { id: '1', state: 'accepted', reason: 'saved' }, { id: '3', state: 'failed', reason: 'blocked on lock' },
+  ] }));
+  batch.resolve(true);
   await nowRun;
+  assert.equal(rowEls.get('sample:1').classList.contains('is-done'), true);
   const st = win.ACT_FEEDBACK.stateOf('board-sel:sample:now');
   assert.equal(st.phase, 'bad');
   assert.equal(st.itemStates.get('sample:1').state, 'filed');
@@ -236,7 +230,7 @@ test('run with ACT_FEEDBACK tracks live outcomes, decorates rows, keeps skip rea
   assert.equal(st.itemStates.get('sample:3').state, 'not-filed');
   assert.match(st.itemStates.get('sample:3').reason, /blocked on lock/);
   assert.match(st.reason, /blocked on lock/, 'multi-item fail reason carries refusal detail for toasts');
-  assert.match(st.summary, /1 started, 1 skipped, 1 not started/);
+  assert.match(st.summary, /1 accepted, 1 skipped, 1 failed/);
   assert.match(st.summary, /Skipped 1: not built itself \(#2\)/);
   assert.equal(rowEls.get('sample:3').classList.contains('is-bad'), true, 'failed row gets is-bad');
   assert.ok(rowEls.get('sample:3').querySelector(':scope > .af-state'), 'row renders .af-state slot');
@@ -246,12 +240,16 @@ test('run with ACT_FEEDBACK tracks live outcomes, decorates rows, keeps skip rea
   sent.length = 0;
   const retryRun = st.onRetry(st.retryKeys);
   await flush();
-  assert.deepEqual(sent, [['now', '3', 'sample', true]]);
+  assert.deepEqual(sent, [['now', '--batch 3', 'sample', true]]);
   const pr = pending.shift();
-  pr.opts.onRefuse('still locked');
+  pr.opts.onRefuse('reply lost');
   pr.resolve(false);
   await retryRun;
   assert.equal(win.ACT_FEEDBACK.stateOf('board-sel:sample:now').phase, 'bad');
+  const lost = win.ACT_FEEDBACK.stateOf('board-sel:sample:now');
+  assert.match(lost.summary, /Unconfirmed for #3.*reply lost/);
+  assert.equal(lost.itemStates.get('sample:3').state, 'waiting');
+  assert.equal(lost.retryKeys.length, 0, 'a lost reply must not offer a blind replay');
   // Changing selection after a failed action clears phase === 'bad' and restores the guarded button (E12).
   press('sample:1');
   assert.equal(win.ACT_FEEDBACK.stateOf('board-sel:sample:now'), null, 'selection change clears failed queue feedback');

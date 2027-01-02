@@ -24,13 +24,11 @@ from dashboard_server_base import (
     CARD_SEATS,
     DECISION_ID,
     DECLINED_ID,
-    DEPENDS_MAX,
     EFFORTS,
     ET,
     ISSUE,
     KIND,
     KINDS_MAX,
-    LABEL,
     MAX_CONTROL_BODY,
     MODEL,
     REDCARD,
@@ -44,6 +42,7 @@ from dashboard_server_base import (
     said_ok,
 )
 from dashboard_server_close import _close_script
+from dashboard_server_queue import _issue_ok
 
 
 def seat_args_ok(rest, clear):
@@ -256,8 +255,6 @@ def _policy_ok(a, v):
 
 def _blocked_ok(a, v):
     n = len(v)
-    if a in ('force', 'now'):  # force: one waiting issue built before its dependencies land (the host refuses it while the guard is on); now: Start now's issue, or its card id for a card with no issue (the base part's CARD; the host checks it names a waiting card)
-        return (n == 1 and ISSUE.fullmatch(v[0]) is not None) or (a == 'now' and n == 1 and _base.CARD.fullmatch(v[0]) is not None)
     if a == 'retry' and n > 1:
         if v[1:] in (['--fresh'], ['--land']) and _base.BELTCARD.fullmatch(v[0]):
             target = _base.retry_target(v[0])
@@ -325,25 +322,6 @@ def _heals_ok(v):
             return False
         rest = rest[2:]
     return len(rest) <= 400 and all(entry.fullmatch(x) for x in rest)
-
-
-def _issue_ok(a, v):
-    n = len(v)
-    # The pinned order holds issue numbers and card ids (`control order`): the host checks a card id's shape again.
-    if a in ('order', 'unpin'):
-        return _base.order_ok(a, v)
-    if a in ('approve', 'decline'):  # the issue (or the card id of a card with no issue), then a condition (approve) or a reason (decline), if any
-        return 1 <= n <= 2 and (_base.ISSUE.fullmatch(v[0]) or _base.REDCARD.fullmatch(v[0])) is not None and (n == 1 or _base.said_ok(v, 1))
-    if a == 'unlabel':  # the issue and the labels that hold it back
-        return 2 <= n <= 6 and ISSUE.fullmatch(v[0]) is not None and all(LABEL.fullmatch(x) for x in v[1:])
-    if a == 'depends':
-        if not 3 <= n <= 2 + DEPENDS_MAX or v[1] not in ('add', 'remove'):
-            return False
-        if REDCARD.fullmatch(v[0]):
-            return all(_base.BELTCARD.fullmatch(x) for x in v[2:])
-        return ISSUE.fullmatch(v[0]) is not None and all(ISSUE.fullmatch(x) for x in v[2:])
-    if a == 'card-issue':  # Landed today's File on GitHub on a landed card with no GitHub issue, by its card id
-        return n == 1 and _base.REDCARD.fullmatch(v[0]) is not None
 
 
 RELEASE_RUN = re.compile(r'release-[0-9.]+-[0-9]+-[0-9]{8}T[0-9]{6}Z')  # deploy.conveyorRun of a release's record (conveyor/lib/reldeploy.sh)
@@ -697,6 +675,8 @@ def control_script(action, args, main, today, record=None, user=None):
     gh-write (the privacy gate, plan section 8, P5); a refused write fails the command, so the Board shows the error."""
     q = shlex.quote
     conv = f'{_base.OWNER_ENV}CONVEYOR_MAIN={q(record or main)} bash {q(main + "/conveyor/conveyor.sh")}'
+    if action == 'now' and args[:1] == ['--batch']:
+        return f'{conv} control now {shlex.join(args)}'
     if action == 'undo-auto':
         # Read the same two logs as triage on the record's host, including a group's shared Foreman.
         return f'''{_base.portable_path(main)}MAIN={q(record or main)}
