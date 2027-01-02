@@ -430,20 +430,39 @@ PY
 }
 
 # Bug it catches (#4959 E1/E2/E3): a cached SSOT preview created before pair-endpoint binding lacks `pairBinding: 1`
-# in its versioned key and `pairs` in its batch files; claim, ca_run/ca_preview_use, and --preview must all reject it
-# with the specific format-change reason instead of copying an unusable batch or reporting a generic missing preview.
+# in its versioned key, lacks `pairs` in its batch files, and may hold a pre-upgrade `storeDigest` that included a
+# dismissed miscredited ID which `ca_handled` now omits from the untouched store; claim, ca_run/ca_preview_use, and
+# --preview must all reject it with the format-change reason instead of `findings store changed` or a generic message.
 t_ssotoldpreview() {
   tasetup
-  local ta=$ST/testactions sha dos p_ab p_ac p_bc p_held pv old_pid new_pid pv2 pfile bfile old_key out rc rid
+  local ta=$ST/testactions sha dos p_ab p_ac p_bc p_held pv old_pid new_pid pv2 pfile bfile old_key old_sd cur_sd out rc rid
   _ssot_seed_three
+  # Seed a dismissed miscredited finding ($p_ab citing src/b.py and src/c.py) and leave the store untouched across upgrade.
+  jq -cn --arg ab "$p_ab" '{version:1, watermarkSha:null, lastScanId:null, lastScanAt:null, lastCoverage:null,
+    findings:[{pairId:$ab, key:"retry_window", status:"Dismissed", dismissReason:"intentional", dismissedAt:"2027-01-01T00:00:00Z",
+      canonical:{path:"src/b.py", symbol:"RETRY_WINDOW", startLine:1, endLine:1},
+      copy:{path:"src/c.py", symbol:"RETRY_WINDOW", startLine:1, endLine:1}}]}' > "$ta/ssot/findings.json"
   pv=$(loop testaction ssot-audit --preview --model claude:m:low 2>"$STUB/perr") || fail "preview failed: $(cat "$STUB/perr")"
   old_pid=$(jq -r .previewId <<<"$pv")
   [[ $old_pid =~ ^[0-9a-f]{12}$ ]] || fail "bad preview id: $pv"
   pfile="$ta/ssot/previews/$old_pid.json"
   bfile="$ta/ssot/previews/$old_pid.batches/batch-01.json"
   [ -f "$bfile" ] || fail "missing preview batch: $bfile"
-  # Simulate a pre-port preview: no `pairBinding` in metadata/key and no `pairs` map in the batch.
+  # Simulate a pre-port preview: no `pairBinding`, no `pairs` map, and `storeDigest` computed when ca_handled still
+  # excluded the dismissed miscredited ID.
+  fx_in '
+    . "'"$SRC"'/lib/testdebug.sh" && . "'"$SRC"'/lib/testaction.sh" && . "'"$SRC"'/lib/codeaudit.sh" && ca_spec ssot-audit || exit 1
+    ca_scope=$(ca_scope_key "$REPO" "$CA_ACT" "'"$sha"'" "") || exit 1
+    ex=$(ca_handled) || exit 1
+    old_ex=$(jq -c --arg id "'"$p_ab"'" '\''.ids = ((.ids // []) + [$id] | unique)'\'' <<<"$ex") || exit 1
+    printf "%s\t%s\n" "$(ca_preview_exclusions_digest "$ex")" "$(ca_preview_exclusions_digest "$old_ex")"
+  '
+  [ "$RC" = 0 ] || fail "compute exclusion digests failed ($RC): $(cat "$T/$CASE/run.out" 2>/dev/null)"
+  read -r cur_sd old_sd < "$T/$CASE/run.out"
+  [ -n "$cur_sd" ] && [ -n "$old_sd" ] && [ "$cur_sd" != "$old_sd" ] \
+    || fail "pre-upgrade storeDigest did not differ after omitting miscredited dismissal (cur=$cur_sd old=$old_sd)"
   jq -c '.candidates |= map(del(.pairs))' "$bfile" > "$bfile.tmp" && mv -f "$bfile.tmp" "$bfile" || fail "strip pairs"
+  jq -c --arg sd "$old_sd" 'del(.pairBinding) | .storeDigest = $sd' "$pfile" > "$pfile.tmp" && mv -f "$pfile.tmp" "$pfile" || fail "downgrade preview json"
   old_key=$(jq -c '{
     kind, action, repo, commit, area, cli, model, effort,
     fallbacks: (.fallbacks // []), skeptic: (.skeptic // null),
@@ -453,7 +472,7 @@ t_ssotoldpreview() {
     diffSpec: (.diffSpec // null), diffs: (.diffs // null), source: (.source // null),
     healsDigest: (.healsDigest // null)
   }' "$pfile" | p_sha256) || fail "old key"
-  jq -c --arg k "$old_key" 'del(.pairBinding) | .key = $k' "$pfile" > "$pfile.tmp" && mv -f "$pfile.tmp" "$pfile" || fail "downgrade preview json"
+  jq -c --arg k "$old_key" '.key = $k' "$pfile" > "$pfile.tmp" && mv -f "$pfile.tmp" "$pfile" || fail "set old key"
 
   # 1. --preview-id rejects the old preview cleanly without queuing a run.
   out=$(loop testaction ssot-audit --preview-id "$old_pid" --model claude:m:low 2>&1); rc=$?

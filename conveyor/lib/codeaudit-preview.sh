@@ -114,10 +114,10 @@ ca_preview_mismatch_why() { # <stored json> <expected json>
     elif .cli != $e.cli or .model != $e.model or .effort != $e.effort
       or (.fallbacks // []) != ($e.fallbacks // []) or (.skeptic // null) != ($e.skeptic // null) then "model or effort changed"
     elif (.profile // null) != ($e.profile // null) then "profile changed"
+    elif .action == "ssot-audit" and (.pairBinding // null) != ($e.pairBinding // null) then "pair-endpoint binding format changed"
     elif .storeDigest != $e.storeDigest then "findings store changed"
     elif (.healsDigest // null) != ($e.healsDigest // null) then "self-heals list changed"
     elif (.limits // null) != ($e.limits // null) then "batch limits changed"
-    elif .action == "ssot-audit" and (.pairBinding // null) != ($e.pairBinding // null) then "pair-endpoint binding format changed"
     else "preview inputs changed" end' <<<"$1" 2>/dev/null || printf 'preview inputs changed'
 }
 
